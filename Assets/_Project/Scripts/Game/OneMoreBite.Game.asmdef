@@ -1,0 +1,17 @@
+{
+    "name": "OneMoreBite.Game",
+    "rootNamespace": "OneMoreBite.Game",
+    "references": [
+        "OneMoreBite.Core",
+        "Unity.InputSystem"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}
