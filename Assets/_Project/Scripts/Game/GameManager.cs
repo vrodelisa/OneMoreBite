@@ -120,7 +120,9 @@ namespace OneMoreBite.Game
             State = GameState.Playing;
             Beaver.InputEnabled = true;
             Cam.mode = OrbitCamera.Mode.Play;
-            if (snapCamera) Cam.SnapTo(Beaver.AngleDeg + Cam.sideOffset);
+            Cam.trunkRadius = Tree.TrunkRadius;
+            Cam.notchY = Tree.NotchY;
+            if (snapCamera) Cam.SnapTo(Cam.PlayAngleFor(Beaver.AngleDeg));
             autosaveTimer = AutosaveInterval;
         }
 
@@ -296,6 +298,13 @@ namespace OneMoreBite.Game
         // ───────────────────────── debug (used for automated checks, not shown to players) ─────────────────────────
 
         /// <summary>Apply N beaver bites instantly at the beaver's current side. For verification only.</summary>
+        public string DebugCameraInfo()
+        {
+            var b = Beaver.transform.position; b.y = 0;
+            var c = Cam.transform.position;
+            return $"zoom={Cam.Zoom01:F2} target={Cam.ZoomTarget01:F2} camR={new Vector2(c.x, c.z).magnitude:F2} camH={c.y:F2} camToBeaver={Cam.DistanceToBeaver:F2} beaverR={b.magnitude:F2} beaverAngle={Beaver.AngleDeg:F0} camAngle={Mathf.Repeat(Cam.AngleDeg, 360f):F0}";
+        }
+
         public void DebugBites(int n)
         {
             for (int i = 0; i < n && State == GameState.Playing; i++) ApplyDamage(1, Contributor.Beaver(), Beaver.AngleDeg);

@@ -64,7 +64,8 @@ namespace OneMoreBite.Game
             int trees = 90;
             for (int i = 0; i < trees; i++)
             {
-                float a = R() * Mathf.PI * 2f, d = Mathf.Lerp(11f, 38f, Mathf.Sqrt(R()));
+                // starts beyond the fall-camera distance (13 m) so background crowns never sit in front of the camera
+                float a = R() * Mathf.PI * 2f, d = Mathf.Lerp(16.5f, 42f, Mathf.Sqrt(R()));
                 var p = new Vector3(Mathf.Cos(a) * d, 0, Mathf.Sin(a) * d);
                 if (R() < 0.7f) BackgroundBirch(p, 0.8f + R() * 0.6f, rnd);
                 else BackgroundSpruceOrLeafy(p, 0.8f + R() * 0.6f, R() < 0.5f);
