@@ -180,7 +180,17 @@ namespace OneMoreBite.Game
                 if (q.y > mn.y + h * 0.12f && q.y < mn.y + h * 0.40f) { pxMin = Mathf.Min(pxMin, q.x); pxMax = Mathf.Max(pxMax, q.x); }
             }
             float cx = pxMax > pxMin ? (pxMin + pxMax) * 0.5f : mn.x + w * 0.5f;
-            var centre = stage.TransformPoint(new Vector3(cx, mn.y + h * 0.30f, mn.z - 0.004f));
+            // vertical centre = middle of the plank between its top and bottom edges, measured in the middle part
+            // of the board (away from the rope rings at the ends)
+            float pyMin = float.MaxValue, pyMax = float.MinValue;
+            foreach (var v in boardRenderer.GetComponent<MeshFilter>().sharedMesh.vertices)
+            {
+                var q = toStage.MultiplyPoint3x4(v);
+                if (Mathf.Abs(q.x - cx) < (pxMax - pxMin) * 0.18f) { pyMin = Mathf.Min(pyMin, q.y); pyMax = Mathf.Max(pyMax, q.y); }
+            }
+            // the menu camera looks up at the sign, so the plank's lower edge shows too: the visual middle sits ~3.5 cm lower
+            float cy = (pyMax > pyMin ? (pyMin + pyMax) * 0.5f : mn.y + h * 0.30f) - 0.035f;
+            var centre = stage.TransformPoint(new Vector3(cx, cy, mn.z - 0.004f));
             var go = new GameObject("Title");
             titleTf = go.transform;
             titleTf.SetParent(sign, true);
