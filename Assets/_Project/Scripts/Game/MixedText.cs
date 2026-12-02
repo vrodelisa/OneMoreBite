@@ -189,7 +189,8 @@ namespace OneMoreBite.Game
             }
             else clicked = GUI.Button(r, GUIContent.none, st);
             var col = r.Contains(Event.current.mousePosition) ? st.hover.textColor : st.normal.textColor;
-            Draw(r, text, st, col);
+            // wooden plaques: labels in capitals, like the game's title
+            Draw(r, ButtonBackground != null ? text.ToUpperInvariant() : text, st, col);
             return clicked;
         }
 

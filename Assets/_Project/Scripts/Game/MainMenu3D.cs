@@ -7,8 +7,8 @@ namespace OneMoreBite.Game
     /// Start screen made of Lisa's 3D models (Resources/Menu, from Art/Source/Tripo/split_sign.py):
     /// the hanging title sign (two ropes, one per side — it sways gently like a pendulum, ropes move with it,
     /// the leaves stir on their own) and wooden-frame buttons under it. The models hang in front of the game
-    /// camera over the live glade. Text (our «Снежный двор» font) is drawn by GameHud on top, following the
-    /// sign's swing and growing smoothly on hover.
+    /// camera over the live glade. All text is a 3D mesh fixed on the models (Text3D, «Снежный двор» fonts):
+    /// the title moves with the board as one piece, button labels grow from their own centre on hover.
     /// </summary>
     public class MainMenu3D : MonoBehaviour
     {
@@ -20,6 +20,8 @@ namespace OneMoreBite.Game
             public Transform tf; public float width, height;
             public float hover, hoverTarget;
             public Rect screen;
+            public MeshRenderer text; public Mesh textMesh; public Transform textTf; public string shown;
+            public MaterialPropertyBlock mpb;
         }
 
         const float Dist = 4f;            // metres in front of the camera
@@ -28,7 +30,15 @@ namespace OneMoreBite.Game
         const float PivotLocalY = 3.0f;    // point on the ropes (above the screen) the sign swings from
         const float ButtonH = 0.31f;
 
-        Transform stage, signPivot, sign, leavesPivot;
+        Transform stage, signPivot, sign;
+        // title: a mesh on the board's front face, child of the sign → swings with it
+        Transform titleTf; MeshRenderer titleR; Mesh titleMesh; float titleCap, titleMaxW;
+        // leaves: only the tips stir; the base where the sprig grows out of the board stays fixed
+        Mesh leavesMesh; Vector3[] leafBase, leafNow; float[] leafW;
+        const string TitleText = "ONE MORE BITE";
+        static readonly Color TitleFill = new Color(1f, 0.95f, 0.84f), OutlineBrown = new Color(0.33f, 0.15f, 0.06f, 1f);
+        static readonly Color LabelCol = new Color(0.30f, 0.16f, 0.07f), LabelHover = new Color(0.48f, 0.22f, 0.05f),
+                              LabelOff = new Color(0.42f, 0.33f, 0.25f, 0.75f);
         Mesh buttonSource;
         Matrix4x4 buttonToRoot;     // the FBX child's own rotation (baked into the stretched copies)
         Renderer boardRenderer;
@@ -75,24 +85,91 @@ namespace OneMoreBite.Game
                 r.sharedMaterial = signMat;
                 r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             }
-            // leaves get their own little pivot where they grow out of the board, so they can stir
             var leaves = FindChild(sign, "Leaves");
             var board = FindChild(sign, "Board");
             if (board != null) boardRenderer = board.GetComponent<Renderer>();
-            if (leaves != null)
-            {
-                var b = leaves.GetComponent<MeshFilter>().sharedMesh.bounds;
-                leavesPivot = new GameObject("LeavesPivot").transform;
-                leavesPivot.SetParent(leaves.parent, false);
-                leavesPivot.localPosition = new Vector3(b.max.x, b.center.y + b.extents.y * 0.6f, b.center.z);
-                leaves.SetParent(leavesPivot, true);
-            }
+            if (leaves != null && board != null) PinLeaves(leaves, board);
+            if (boardRenderer != null) BuildTitle();
             var bmf = buttonPrefab.GetComponentInChildren<MeshFilter>();
             buttonSource = bmf.sharedMesh;
             // a one-mesh FBX keeps its axis-conversion rotation on the root itself: bake the whole transform
             buttonToRoot = Matrix4x4.Rotate(bmf.transform.rotation) * Matrix4x4.Scale(bmf.transform.lossyScale);
             Ready = true;
             SetVisible(false);
+        }
+
+        /// <summary>Weights for the leaf stir: 0 where a leaf vertex touches the board (the sprig's base stays on the
+        /// sign), growing to 1 for the tips ~9 cm away. The motion itself is a few millimetres.</summary>
+        void PinLeaves(Transform leaves, Transform board)
+        {
+            var lmf = leaves.GetComponent<MeshFilter>();
+            leavesMesh = Instantiate(lmf.sharedMesh); lmf.sharedMesh = leavesMesh;
+            leafBase = leavesMesh.vertices; leafNow = (Vector3[])leafBase.Clone(); leafW = new float[leafBase.Length];
+            var bv = board.GetComponent<MeshFilter>().sharedMesh.vertices;
+            var toLeaf = leaves.worldToLocalMatrix * board.localToWorldMatrix;
+            float unit = leaves.lossyScale.x;            // world metres per local unit
+            var bl = new Vector3[bv.Length];
+            for (int i = 0; i < bv.Length; i++) bl[i] = toLeaf.MultiplyPoint3x4(bv[i]);
+            for (int i = 0; i < leafBase.Length; i++)
+            {
+                float best = float.MaxValue; var p = leafBase[i];
+                for (int j = 0; j < bl.Length; j += 2) { float d = (bl[j] - p).sqrMagnitude; if (d < best) best = d; }
+                float dm = Mathf.Sqrt(best) * unit;
+                leafW[i] = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.02f, 0.11f, dm));
+            }
+        }
+
+        void StirLeaves(float t)
+        {
+            if (leavesMesh == null) return;
+            for (int i = 0; i < leafBase.Length; i++)
+            {
+                float w = leafW[i];
+                if (w <= 0f) { leafNow[i] = leafBase[i]; continue; }
+                var p = leafBase[i];
+                float ph = p.x * 9f + p.y * 7f + p.z * 5f;
+                leafNow[i] = p + new Vector3(Mathf.Sin(t * 2.3f + ph), Mathf.Sin(t * 1.9f + ph * 1.3f), Mathf.Sin(t * 2.7f + ph * 0.7f)) * (0.006f * w);
+            }
+            leavesMesh.vertices = leafNow;
+        }
+
+        /// <summary>«ONE MORE BITE» as a mesh on the board's front face, parented to the sign.</summary>
+        void BuildTitle()
+        {
+            // the board hangs straight at build time: its mesh bounds, measured in the menu stage's axes
+            // (the stage faces the camera; world axes would be skewed by the camera's yaw)
+            var mb = boardRenderer.GetComponent<MeshFilter>().sharedMesh.bounds;
+            var toStage = stage.worldToLocalMatrix * boardRenderer.transform.localToWorldMatrix;
+            Vector3 mn = Vector3.one * float.MaxValue, mx = Vector3.one * float.MinValue;
+            for (int k = 0; k < 8; k++)
+            {
+                var c = toStage.MultiplyPoint3x4(mb.center + Vector3.Scale(mb.extents, new Vector3((k & 1) == 0 ? -1 : 1, (k & 2) == 0 ? -1 : 1, (k & 4) == 0 ? -1 : 1)));
+                mn = Vector3.Min(mn, c); mx = Vector3.Max(mx, c);
+            }
+            float h = mx.y - mn.y, w = mx.x - mn.x;
+            // the plank is the lower ~46 % of the board mesh (rope knots and rings rise above it); the leaves take the left end
+            var centre = stage.TransformPoint(new Vector3(mn.x + w * 0.52f, mn.y + h * 0.30f, mn.z - 0.004f));
+            var go = new GameObject("Title");
+            titleTf = go.transform;
+            titleTf.SetParent(sign, true);
+            titleTf.position = centre;
+            titleTf.rotation = stage.rotation;
+            titleTf.localScale = Vector3.one;
+            titleMesh = new Mesh { name = "TitleText" };
+            go.AddComponent<MeshFilter>().sharedMesh = titleMesh;
+            titleR = go.AddComponent<MeshRenderer>();
+            titleR.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            // size: fill the plank's width and at most ~a third of the board height (in sign-local units)
+            float s = sign.lossyScale.x;
+            titleMaxW = w * 0.80f / s;
+            titleCap = Mathf.Min(h * 0.235f / s, titleMaxW / Mathf.Max(0.01f, Text3D.Width(TitleText)));
+            FillTitle();
+        }
+
+        void FillTitle()
+        {
+            Text3D.Fill(titleMesh, TitleText, titleCap, TitleFill, OutlineBrown, 0.075f, out var mats);
+            titleR.sharedMaterials = mats;
         }
 
         static Transform FindChild(Transform root, string name)
@@ -127,8 +204,30 @@ namespace OneMoreBite.Game
                 var mr = go.AddComponent<MeshRenderer>();
                 mr.sharedMaterial = buttonMat;
                 mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                views.Add(new View { id = it.id, label = it.label, enabled = it.enabled, tf = go.transform, width = it.width, height = ButtonH });
+                var v = new View { id = it.id, label = it.label, enabled = it.enabled, tf = go.transform, width = it.width, height = ButtonH };
+                // label: mesh just in front of the plank, centred on the button
+                var front = go.GetComponent<MeshFilter>().sharedMesh.bounds.min.z;
+                var tgo = new GameObject("Label");
+                v.textTf = tgo.transform;
+                v.textTf.SetParent(go.transform, false);
+                v.textTf.localPosition = new Vector3(0, 0, front - 0.004f);
+                v.textMesh = new Mesh { name = "Label_" + it.id };
+                tgo.AddComponent<MeshFilter>().sharedMesh = v.textMesh;
+                v.text = tgo.AddComponent<MeshRenderer>();
+                v.text.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                v.mpb = new MaterialPropertyBlock();
+                FillLabel(v);
+                views.Add(v);
             }
+        }
+
+        void FillLabel(View v)
+        {
+            // capital height ≈ a quarter of the plank, smaller only if a long label would not fit inside the frame
+            float avail = v.width - 0.42f;
+            float cap = Mathf.Min(0.072f, avail / Mathf.Max(0.01f, Text3D.Width(v.label)));
+            Text3D.Fill(v.textMesh, v.label, cap, v.enabled ? LabelCol : LabelOff, Color.clear, 0f, out var mats);
+            v.text.sharedMaterials = mats;
         }
 
         /// <summary>The square frame stretched to a wide button: the knotty frame keeps its thickness,
@@ -170,10 +269,25 @@ namespace OneMoreBite.Game
             float roll = Mathf.Sin(t * 1.15f) * 1.6f + Mathf.Sin(t * 0.47f + 1.3f) * 0.7f;
             float twist = Mathf.Sin(t * 0.8f + 0.4f) * 2.2f;
             signPivot.localRotation = Quaternion.Euler(0, twist, roll);
-            if (leavesPivot != null)
-                leavesPivot.localRotation = Quaternion.Euler(Mathf.Sin(t * 2.3f) * 2.5f, Mathf.Sin(t * 1.7f + 0.8f) * 3f, Mathf.Sin(t * 2.9f + 2f) * 4f);
+            StirLeaves(t);
             TitleAngle = -roll;
-            foreach (var v in views) v.hover = Mathf.MoveTowards(v.hover, v.hoverTarget, dt / 0.16f);
+            // keep the glyphs in the font textures; rebuild the meshes if a texture was re-packed
+            Text3D.Request(TitleText);
+            foreach (var v in views) Text3D.Request(v.label);
+            if (Text3D.ConsumeRebuilt())
+            {
+                if (titleMesh != null) FillTitle();
+                foreach (var v in views) FillLabel(v);
+            }
+            foreach (var v in views)
+            {
+                v.hover = Mathf.MoveTowards(v.hover, v.hoverTarget, dt / 0.16f);
+                float k = Mathf.SmoothStep(0f, 1f, v.hover);
+                v.textTf.localScale = Vector3.one * (1f + 0.14f * k);          // grows from its own centre
+                var tint = Color.Lerp(Color.white, new Color(LabelHover.r / LabelCol.r, LabelHover.g / LabelCol.g, LabelHover.b / LabelCol.b, 1f), k);
+                v.mpb.SetColor("_Color", tint);
+                v.text.SetPropertyBlock(v.mpb);
+            }
         }
 
         /// <summary>Screen rectangles (GUI space, current screen size) of the title plank and the buttons.
@@ -226,7 +340,8 @@ namespace OneMoreBite.Game
         public static List<Item> MainItems(bool hasSave)
         {
             var list = new List<Item>();
-            void Add(string id) => list.Add(new Item { id = id, label = Loc.Get(id == "newgame" ? "new_game" : id), enabled = true });
+            // plaque labels in capitals, like the game's title (RU and EN)
+            void Add(string id) => list.Add(new Item { id = id, label = Loc.Get(id == "newgame" ? "new_game" : id).ToUpperInvariant(), enabled = true });
             if (hasSave) Add("continue");
             Add("newgame"); Add("settings"); Add("overlays"); Add("test_gifts"); Add("quit");
             float y = 0.32f;
@@ -245,11 +360,11 @@ namespace OneMoreBite.Game
                 string name = (i + 1) + ". " + (Loc.Current == Lang.RU ? sp.NameRu : sp.NameEn);
                 list.Add(new Item
                 {
-                    id = "map_" + i, label = ready ? name : name + " · " + Loc.Get("soon"), enabled = ready,
+                    id = "map_" + i, label = (ready ? name : name + " · " + Loc.Get("soon")).ToUpperInvariant(), enabled = ready,
                     pos = new Vector2(i < 4 ? -0.98f : 0.98f, 0.32f - (i % 4) * 0.37f), width = 1.86f,
                 });
             }
-            list.Add(new Item { id = "back", label = Loc.Get("back"), enabled = true, pos = new Vector2(0.98f, 0.32f - 3 * 0.37f), width = 1.86f });
+            list.Add(new Item { id = "back", label = Loc.Get("back").ToUpperInvariant(), enabled = true, pos = new Vector2(0.98f, 0.32f - 3 * 0.37f), width = 1.86f });
             return list;
         }
     }

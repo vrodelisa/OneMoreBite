@@ -324,16 +324,7 @@ namespace OneMoreBite.Game
             menu3D.RefreshRects();
             var e = Event.current;
 
-            // ONE MORE BITE on the board, turning with the swing
-            var tr = menu3D.TitleRect;
-            if (tr.width > 10f)
-            {
-                var keep = GUI.matrix;
-                GUIUtility.RotateAroundPivot(menu3D.TitleAngle, tr.center);
-                var logo = new GUIStyle(big) { fontSize = Mathf.RoundToInt(Mathf.Min(tr.height * 0.72f, tr.width * 0.115f)), wordWrap = false };
-                Title(tr, "ONE MORE BITE", logo);
-                GUI.matrix = keep;
-            }
+            // the title and the labels are 3D meshes on the models (MainMenu3D / Text3D); here only hover and click
             if (!main)
             {
                 var sub = new GUIStyle(mid) { fontSize = Mathf.RoundToInt(30 * s) };
@@ -347,14 +338,6 @@ namespace OneMoreBite.Game
                 if (r.width < 4f) continue;
                 bool over = v.enabled && (r.Contains(e.mousePosition) || v.id == MainMenu3D.ForcedHover);
                 v.hoverTarget = over ? 1f : 0f;
-                // label: grows smoothly on hover (up to +16 %), always inside its own plank
-                var st = new GUIStyle(button) { wordWrap = false, alignment = TextAnchor.MiddleCenter, clipping = TextClipping.Overflow };
-                st.normal.background = null; st.hover.background = null; st.active.background = null;
-                float baseSize = Mathf.Min(r.height * 0.62f, r.width * 0.075f);
-                float k = Mathf.SmoothStep(0f, 1f, v.hover);
-                st.fontSize = Mathf.RoundToInt(baseSize * (1f + 0.16f * k));
-                var col = v.enabled ? Color.Lerp(new Color(0.30f, 0.16f, 0.07f), new Color(0.48f, 0.22f, 0.05f), k) : new Color(0.42f, 0.33f, 0.25f, 0.75f);
-                MixedText.Draw(r, v.label, st, col);
                 if (over && e.type == EventType.MouseDown && e.button == 0)
                 {
                     e.Use();

@@ -47,6 +47,7 @@ namespace OneMoreBite.EditorTools
                 ti.materialImportMode = ModelImporterMaterialImportMode.ImportViaMaterialDescription;
                 ti.animationType = ModelImporterAnimationType.None;
                 ti.importAnimation = false;
+                ti.isReadable = assetPath.Contains("/Resources/Menu/");   // menu: leaves stir per vertex, buttons are re-shaped
                 return;
             }
             if (!IsCharacter(assetPath)) return;
