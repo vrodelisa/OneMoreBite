@@ -148,7 +148,16 @@ namespace OneMoreBite.Game
             }
             float h = mx.y - mn.y, w = mx.x - mn.x;
             // the plank is the lower ~46 % of the board mesh (rope knots and rings rise above it); the leaves take the left end
-            var centre = stage.TransformPoint(new Vector3(mn.x + w * 0.52f, mn.y + h * 0.30f, mn.z - 0.004f));
+            // horizontal centre = middle of the plank itself (its vertices below the rope rings), not of the bounds:
+            // the bounds also hold the rings and the wavy plank ends, which pulled the text off-centre
+            float pxMin = float.MaxValue, pxMax = float.MinValue;
+            foreach (var v in boardRenderer.GetComponent<MeshFilter>().sharedMesh.vertices)
+            {
+                var q = toStage.MultiplyPoint3x4(v);
+                if (q.y > mn.y + h * 0.12f && q.y < mn.y + h * 0.40f) { pxMin = Mathf.Min(pxMin, q.x); pxMax = Mathf.Max(pxMax, q.x); }
+            }
+            float cx = pxMax > pxMin ? (pxMin + pxMax) * 0.5f : mn.x + w * 0.5f;
+            var centre = stage.TransformPoint(new Vector3(cx, mn.y + h * 0.30f, mn.z - 0.004f));
             var go = new GameObject("Title");
             titleTf = go.transform;
             titleTf.SetParent(sign, true);
