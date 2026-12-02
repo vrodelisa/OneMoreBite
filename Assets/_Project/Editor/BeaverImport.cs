@@ -22,6 +22,20 @@ namespace OneMoreBite.EditorTools
 
         void OnPreprocessModel()
         {
+            if (assetPath.StartsWith("Assets/_Project/Resources/Glade/") && assetPath.EndsWith(".fbx"))
+            {
+                // clay nature kit: vertex colours carry colour + wind weight; our Foliage material at runtime
+                var gi = (ModelImporter)assetImporter;
+                gi.globalScale = 1f; gi.useFileScale = true; gi.bakeAxisConversion = true;
+                gi.importCameras = false; gi.importLights = false; gi.importBlendShapes = false;
+                gi.importNormals = ModelImporterNormals.Import;
+                gi.importTangents = ModelImporterTangents.None;
+                gi.materialImportMode = ModelImporterMaterialImportMode.None;
+                gi.animationType = ModelImporterAnimationType.None;
+                gi.importAnimation = false;
+                gi.meshCompression = ModelImporterMeshCompression.Off;
+                return;
+            }
             if (IsTool(assetPath))
             {
                 // axe / chainsaw: static meshes, our material at runtime

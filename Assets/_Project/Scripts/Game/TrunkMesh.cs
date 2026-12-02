@@ -68,7 +68,7 @@ namespace OneMoreBite.Game
                 float y = cap == Cap.AtTop ? y1 : y0;
                 int centre = verts.Count;
                 verts.Add(new Vector3(0, y - yOrigin, 0));
-                cols.Add(WoodLight * 1.03f);
+                var cw = WoodLight * 1.03f; cw.a = 0f; cols.Add(cw);
                 float baseR = radiusAtY(y);
                 int ringStart = verts.Count;
                 for (int i = 0; i < segs; i++)
@@ -76,9 +76,9 @@ namespace OneMoreBite.Game
                     float a = i / (float)segs * Mathf.PI * 2f;
                     float r = Mathf.Max(0.015f, baseR - NotchProfile(y, notchY, segDepth[i]));
                     verts.Add(new Vector3(Mathf.Cos(a) * r * 0.9f, y - yOrigin, Mathf.Sin(a) * r * 0.9f));
-                    cols.Add(WoodDeep);
+                    var wd = WoodDeep; wd.a = 0f; cols.Add(wd);
                     verts.Add(new Vector3(Mathf.Cos(a) * r, y - yOrigin, Mathf.Sin(a) * r));
-                    cols.Add(Color.Lerp(WoodDeep, new Color(0.55f, 0.42f, 0.3f), 0.35f));
+                    var we = Color.Lerp(WoodDeep, new Color(0.55f, 0.42f, 0.3f), 0.35f); we.a = 0f; cols.Add(we);
                 }
                 for (int i = 0; i < segs; i++)
                 {
@@ -119,14 +119,18 @@ namespace OneMoreBite.Game
             mesh.RecalculateBounds();
         }
 
+        /// <summary>RGB = fresh wood colour where the bark is chewed through (bark colour elsewhere, as a fallback);
+        /// A = how much bark is left (1 = intact bark, drawn crisply per pixel by OMB_Trunk; 0 = bare wood).</summary>
         static Color SurfaceColor(Color bark, float cut, float y)
         {
             float wood = Mathf.Clamp01((cut - 0.001f) / 0.004f);
-            if (wood <= 0f) return bark;
+            if (wood <= 0f) { bark.a = 1f; return bark; }
             // fibres: subtle vertical streaks of slightly darker cream
             float fibre = 0.5f + 0.5f * Mathf.Sin(y * 90f);
             var w = Color.Lerp(WoodLight, WoodDeep, Mathf.Clamp01(cut * 6f) * 0.6f + fibre * 0.12f);
-            return Color.Lerp(bark, w, wood);
+            var c = Color.Lerp(bark, w, wood);
+            c.a = 1f - wood;
+            return c;
         }
 
         /// <summary>Birch bark (TEMPORARY procedural pattern): white with dark horizontal lenticels, darker base.</summary>

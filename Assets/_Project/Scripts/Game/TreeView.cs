@@ -41,59 +41,53 @@ namespace OneMoreBite.Game
 
             bottomMesh = new Mesh { name = "TrunkBottom" };
             topMesh = new Mesh { name = "TrunkTop" };
-            MakeMeshObject("TrunkBottom", transform, Vector3.zero, bottomMesh);
+            MakeMeshObject("TrunkBottom", transform, Vector3.zero, bottomMesh, 0f);
 
             upper = new GameObject("Upper").transform;
             upper.SetParent(transform, false);
             upper.localPosition = new Vector3(0, NotchY, 0);
-            MakeMeshObject("TrunkTop", upper, Vector3.zero, topMesh);
+            MakeMeshObject("TrunkTop", upper, Vector3.zero, topMesh, NotchY);
 
             var upperTrunk = new Mesh { name = "TrunkUpper" };
             TrunkMesh.Build(upperTrunk, LowerTop, Height, 0.12f, radiusAtY, new float[Segments], -10f, bark, TrunkMesh.Cap.None, NotchY);
-            MakeMeshObject("TrunkUpper", upper, Vector3.zero, upperTrunk);
+            MakeMeshObject("TrunkUpper", upper, Vector3.zero, upperTrunk, NotchY);
 
             BuildBirchCrown(upper);
             RebuildLower();
         }
 
-        void MakeMeshObject(string name, Transform parent, Vector3 pos, Mesh mesh)
+        static Material trunkMat;
+
+        /// <param name="yOffset">Height of this mesh's pivot above the ground, so the bark pattern is continuous.</param>
+        void MakeMeshObject(string name, Transform parent, Vector3 pos, Mesh mesh, float yOffset)
         {
             var go = new GameObject(name);
             go.transform.SetParent(parent, false);
             go.transform.localPosition = pos;
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
-            go.AddComponent<MeshRenderer>().sharedMaterial = ProtoMaterials.VertexColored;
+            var mr = go.AddComponent<MeshRenderer>();
+            if (trunkMat == null)
+            {
+                var sh = Shader.Find("OneMoreBite/Trunk");
+                trunkMat = sh != null ? new Material(sh) { name = "BirchTrunk" } : ProtoMaterials.VertexColored;
+            }
+            mr.sharedMaterial = trunkMat;
+            var mpb = new MaterialPropertyBlock(); mpb.SetFloat("_YOffset", yOffset); mr.SetPropertyBlock(mpb);
         }
 
-        /// <summary>TEMPORARY crown: thin drooping branches with clusters of small leaf blobs.</summary>
+        static Material crownMat;
+
+        /// <summary>Crown of the birch: Lisa-style clay leaves from Art/Source/Glade (birch_main_crown), with wind.</summary>
         void BuildBirchCrown(Transform parent)
         {
-            var rnd = new System.Random(1234);
-            var leafA = new Color(0.47f, 0.70f, 0.25f);
-            var leafB = new Color(0.36f, 0.60f, 0.20f);
-            var branchCol = new Color(0.85f, 0.84f, 0.80f);
-            float baseY = 4.2f - NotchY;
-            for (int b = 0; b < 16; b++)
-            {
-                float h = baseY + b * 0.33f;
-                float ang = b * 137.5f * Mathf.Deg2Rad;
-                float len = Mathf.Lerp(2.0f, 0.8f, b / 15f);
-                var dir = new Vector3(Mathf.Cos(ang), 0.75f, Mathf.Sin(ang)).normalized;
-                float trunkR = radiusAtY(h + NotchY);
-                var start = new Vector3(0, h, 0) + new Vector3(dir.x, 0, dir.z) * trunkR * 0.8f;
-                var mid = start + dir * len * 0.5f;
-                var br = ProtoMaterials.Prim(PrimitiveType.Cylinder, parent, mid, new Vector3(0.06f, len * 0.5f, 0.06f), branchCol, "Branch");
-                br.transform.localRotation = Quaternion.FromToRotation(Vector3.up, dir);
-                var tip = start + dir * len;
-                for (int k = 0; k < 6; k++)
-                {
-                    var p = Vector3.Lerp(start + dir * len * 0.35f, tip, k / 5f) +
-                            new Vector3((float)rnd.NextDouble() - 0.5f, (float)rnd.NextDouble() * 0.4f - 0.35f, (float)rnd.NextDouble() - 0.5f) * 0.7f;
-                    float s = 0.55f + (float)rnd.NextDouble() * 0.45f;
-                    ProtoMaterials.Prim(PrimitiveType.Sphere, parent, p, new Vector3(s, s * 0.8f, s), rnd.NextDouble() > 0.5 ? leafA : leafB, "Leaves");
-                }
-            }
-            ProtoMaterials.Prim(PrimitiveType.Sphere, parent, new Vector3(0, Height - NotchY - 0.3f, 0), new Vector3(1.1f, 1.4f, 1.1f), leafA, "LeavesTop");
+            var prefab = Resources.Load<GameObject>("Glade/birch_main_crown");
+            if (prefab == null) { Debug.LogWarning("[OMB] Glade/birch_main_crown missing"); return; }
+            var go = Instantiate(prefab, parent, false);
+            go.name = "Crown";
+            go.transform.localPosition = new Vector3(0, -NotchY, 0);   // the crown model is measured from the ground
+            if (crownMat == null) crownMat = new Material(Shader.Find("OneMoreBite/Foliage")) { name = "BirchCrown" };
+            crownMat.SetFloat("_Wind", 0.4f);
+            foreach (var r in go.GetComponentsInChildren<Renderer>()) r.sharedMaterial = crownMat;
         }
 
         /// <summary>Recompute notch depths from the round state and rebuild the two lower meshes.</summary>

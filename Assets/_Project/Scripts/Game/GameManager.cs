@@ -81,6 +81,7 @@ namespace OneMoreBite.Game
             cam.farClipPlane = 200f;
             Cam = camGo.GetComponent<OrbitCamera>();
             if (Cam == null) Cam = camGo.AddComponent<OrbitCamera>();
+            VisualQuality.Apply(cam);
 
             var beaverGo = new GameObject("Beaver");
             beaverGo.AddComponent<BeaverRig>().Build();
