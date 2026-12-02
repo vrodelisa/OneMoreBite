@@ -5,7 +5,9 @@ using UnityEngine;
 namespace OneMoreBite.Game
 {
     /// <summary>
-    /// Draws every running viewer effect from <see cref="EngineState.active"/> (TEMPORARY primitive visuals).
+    /// Draws every running viewer effect from <see cref="EngineState.active"/>.
+    /// Woodpecker and helper beavers are Lisa's rigged models; axe, chainsaw, rain and reconstruct are still
+    /// TEMPORARY primitive visuals.
     /// Visuals are a pure function of the saved effect state + its time, so "Продолжить" restores them.
     /// Also publishes nick labels: each effect shows the nick of the viewer who sent THAT event.
     /// </summary>
@@ -148,40 +150,103 @@ namespace OneMoreBite.Game
         }
     }
 
+    /// <summary>
+    /// The woodpecker's visit, all from the effect's own time (so save / continue resumes mid-flight):
+    /// flies into view on the camera side next to the beaver → lands on the trunk → pecks the light wood of the
+    /// notch 3×/s (each strike = one engine tick of 1 bite) → takes off and flies away.
+    /// Its place on the trunk stays reserved for the whole visit (engine), so nothing else lands there.
+    /// </summary>
     class WoodpeckerVisual : EffectVisual
     {
-        Transform bird, beak;
+        const float LandDur = 0.6f, TakeOffDur = 0.5f;
+        WoodpeckerRig rig;
+        Transform tf;
+        float side = 1f;
+
         protected override void Build(ActiveEffect e, TreeView tree)
         {
-            bird = new GameObject("Woodpecker").transform; bird.SetParent(root.transform, false);
-            ProtoMaterials.Prim(PrimitiveType.Capsule, bird, new Vector3(0, 0, 0), new Vector3(0.13f, 0.14f, 0.12f), new Color(0.12f, 0.12f, 0.14f), "Body");
-            ProtoMaterials.Prim(PrimitiveType.Sphere, bird, new Vector3(0, -0.02f, -0.05f), new Vector3(0.09f, 0.14f, 0.05f), new Color(0.95f, 0.95f, 0.92f), "Chest");
-            ProtoMaterials.Prim(PrimitiveType.Sphere, bird, new Vector3(0, 0.15f, -0.02f), new Vector3(0.1f, 0.1f, 0.1f), new Color(0.12f, 0.12f, 0.14f), "Head");
-            ProtoMaterials.Prim(PrimitiveType.Sphere, bird, new Vector3(0, 0.2f, 0.0f), new Vector3(0.07f, 0.05f, 0.08f), new Color(0.85f, 0.1f, 0.1f), "Cap");
-            beak = ProtoMaterials.Prim(PrimitiveType.Cube, bird, new Vector3(0, 0.15f, -0.09f), new Vector3(0.025f, 0.025f, 0.09f), new Color(0.3f, 0.3f, 0.28f), "Beak").transform;
-            ProtoMaterials.Prim(PrimitiveType.Cube, bird, new Vector3(0, -0.13f, 0.06f), new Vector3(0.06f, 0.12f, 0.02f), new Color(0.12f, 0.12f, 0.14f), "Tail");
+            tf = root.transform;
+            rig = root.AddComponent<WoodpeckerRig>();
+            rig.Build();
+            // come in from the side away from the beaver, never across it
+            var beaver = GameManager.Instance != null ? GameManager.Instance.Beaver : null;
+            if (beaver != null) side = EffectEngine.DeltaAngle(beaver.AngleDeg, e.angle) >= 0f ? 1f : -1f;
+        }
+
+        static Vector3 Bezier(Vector3 a, Vector3 b, Vector3 c, float s)
+        {
+            float u = 1f - s;
+            return u * u * a + 2f * u * s * b + s * s * c;
+        }
+        static Vector3 BezierDir(Vector3 a, Vector3 b, Vector3 c, float s) => 2f * (1f - s) * (b - a) + 2f * s * (c - b);
+
+        static Quaternion Heading(Vector3 v, Quaternion fallback)
+        {
+            v.y = 0f;
+            return v.sqrMagnitude > 1e-6f ? Quaternion.LookRotation(v.normalized, Vector3.up) : fallback;
         }
 
         public override void Sync(ActiveEffect e, TreeView tree)
         {
+            float t = e.t;
+            float arrive = EffectEngine.WoodpeckerArrive;
+            float flyIn = arrive - LandDur;
+            int strikes = EffectEngine.Ticks(e.duration) * GiftSettings.WoodpeckerPerSecond;
+            float workEnd = arrive + strikes / (float)GiftSettings.WoodpeckerPerSecond;
+            float leave = EffectEngine.WoodpeckerLeave;
+
             var dir = Dir(e.angle);
-            const float h = 1.0f;
-            var perch = tree.SurfacePoint(e.angle, h) + dir * 0.09f;
-            int n = EffectEngine.Ticks(e.duration);
-            float workEnd = EffectEngine.WoodpeckerArrive + n;
-            float arrive = Ease(e.t / EffectEngine.WoodpeckerArrive);
-            float leave = Ease((e.t - workEnd) / EffectEngine.WoodpeckerLeave);
-            var away = perch + dir * 1.6f + Vector3.up * 0.9f;
-            var pos = Vector3.Lerp(away, perch, arrive);
-            pos = Vector3.Lerp(pos, away + Tangent(e.angle) * 1.2f, leave);
-            // fast pecking while working
-            bool working = e.t > EffectEngine.WoodpeckerArrive && e.t < workEnd;
-            float peck = working ? Mathf.Max(0f, Mathf.Sin(e.t * Mathf.PI * 2f * 7f)) : 0f;
-            bird.position = pos - dir * peck * 0.04f;
-            bird.rotation = Quaternion.LookRotation(-dir, Vector3.up) * Quaternion.Euler(0, 180f, 0);
-            beak.localScale = new Vector3(0.025f, 0.025f, 0.09f);
-            LabelPos = pos + Vector3.up * 0.3f + dir * 0.15f;
-            LabelAlpha = 1f - leave;
+            var tan = Tangent(e.angle) * side;
+            var up = Vector3.up;
+            // perch: facing the trunk, beak tip on the light wood in the middle of the notch at the strike frame
+            var q0 = Quaternion.LookRotation(-dir, up);
+            var strikePoint = tree.SurfacePoint(e.angle, tree.NotchY + 0.02f) - dir * 0.004f;
+            var p0 = strikePoint - q0 * rig.StrikeTipLocal;
+
+            Vector3 pos; Quaternion rot; float scale = 1f;
+            if (t < arrive)
+            {
+                // decelerating curve from up-and-aside into the perch, the last part heading at the trunk
+                var a = p0 + dir * 1.7f + tan * 2.2f + up * 1.3f;
+                var b = p0 + dir * 0.9f + tan * 0.45f + up * 0.55f;
+                float k = Mathf.Clamp01(t / arrive);
+                float s = 1f - (1f - k) * (1f - k);
+                pos = Bezier(a, b, p0, s);
+                var fly = Heading(BezierDir(a, b, p0, Mathf.Min(s, 0.97f)), q0);
+                rot = Quaternion.Slerp(fly, q0, Ease((t - flyIn) / LandDur));
+                scale = Mathf.Clamp01(t / 0.2f);      // appears with a quick pop at the edge of the view
+            }
+            else if (t < workEnd)
+            {
+                pos = p0; rot = q0;
+            }
+            else
+            {
+                // push off the bark, then an accelerating climb away, still on the visible side
+                var b = p0 + dir * 0.9f + up * 0.5f;
+                var c = p0 + dir * 2.2f + tan * 1.2f + up * 2.2f;
+                float k = Mathf.Clamp01((t - workEnd) / leave);
+                float s = k * k;
+                pos = Bezier(p0, b, c, s);
+                rot = Quaternion.Slerp(q0, Heading(BezierDir(p0, b, c, Mathf.Max(s, 0.05f)), q0), Ease(k * 2.2f));
+                scale = 1f - Mathf.Clamp01((t - (workEnd + leave - 0.25f)) / 0.25f);
+            }
+            tf.position = pos;
+            tf.rotation = rot;
+            tf.localScale = Vector3.one * Mathf.Max(0.01f, scale);
+
+            // clip weights: Fly → Land → Peck → TakeOff → Fly, each switch cross-faded
+            float wFly = 0, wLand = 0, wPeck = 0, wTake = 0;
+            if (t < flyIn) wFly = 1f;
+            else if (t < arrive) { wLand = Ease((t - flyIn) / 0.12f); wFly = 1f - wLand; }
+            else if (t < workEnd) { wPeck = Ease((t - arrive) / 0.15f); wLand = 1f - wPeck; }
+            else if (t < workEnd + TakeOffDur) { wTake = Ease((t - workEnd) / 0.1f); wPeck = 1f - wTake; }
+            else { wFly = Ease((t - workEnd - TakeOffDur) / 0.15f); wTake = 1f - wFly; }
+            // the peck loop's frame 0 is the strike, so strike k lands exactly on engine tick k (arrive + k/3 s)
+            rig.Pose(wFly, wLand, wPeck, wTake, t, t - flyIn, t - arrive, t - workEnd);
+
+            LabelPos = pos + up * 0.42f + dir * 0.1f;
+            LabelAlpha = scale;
         }
     }
 

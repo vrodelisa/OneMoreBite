@@ -35,6 +35,25 @@ namespace OneMoreBite.Tests
         }
 
         [Test]
+        public void WoodpeckerStrikesOneBiteThreeTimesPerSecondAfterLanding()
+        {
+            var (round, eng) = Make();
+            eng.Accept(Ev(ActionKind.Woodpecker, "w", "дятел"), Ctx());
+            Run(eng, EffectEngine.WoodpeckerArrive + 0.02f, Ctx(), 0.01f);
+            Assert.AreEqual(0, round.Data.progress, "no damage while flying in and landing");
+            Run(eng, 1f / 3f, Ctx(), 0.01f);
+            Assert.AreEqual(1, round.Data.progress, "first beak strike = 1 bite");
+            Run(eng, 1f, Ctx(), 0.01f);
+            Assert.AreEqual(4, round.Data.progress, "3 strikes per second");
+            Run(eng, 10f, Ctx(), 0.01f);
+            Assert.AreEqual(30, round.Data.progress, "10 s default = 30 bites");
+            Assert.AreEqual(1, eng.State.active.Count, "still flying away: its place stays taken");
+            Run(eng, EffectEngine.WoodpeckerLeave, Ctx(), 0.01f);
+            Assert.AreEqual(0, eng.State.active.Count);
+            Assert.AreEqual(30, round.Data.progress);
+        }
+
+        [Test]
         public void TwoFollowsGiveTwoAxesEachWithOwnNick()
         {
             var (round, eng) = Make();
@@ -68,7 +87,7 @@ namespace OneMoreBite.Tests
             var restored = JsonUtility.FromJson<EngineState>(json);
             var eng2 = new EffectEngine(restored, round, new GiftSettings(), new System.Random(5));
             eng2.ClearNotes();
-            Run(eng2, 60f, Ctx());
+            Run(eng2, 150f, Ctx());   // 10 woodpeckers × (fly in + 10 s + fly away), only a few visible places
             var startedNicks = eng2.Notes.Where(n => n.kind == NoteKind.EffectStarted).Select(n => n.ev.sender.nick).ToList();
             Assert.Contains("Алиса", startedNicks);
             Assert.Contains("Боб", startedNicks);

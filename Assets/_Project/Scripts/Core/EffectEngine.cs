@@ -73,13 +73,17 @@ namespace OneMoreBite.Core
     {
         // timings (seconds since start)
         public const float AxeHitAt = 0.7f, AxeEnd = 1.3f;
-        public const float WoodpeckerArrive = 0.6f, WoodpeckerLeave = 0.5f;
+        /// <summary>Woodpecker: flies in + lands (arrive), pecks 3×/s for the set seconds, takes off + flies away (leave).
+        /// The visible place stays occupied for the whole flight, so nothing else lands on it.</summary>
+        public const float WoodpeckerArrive = 1.7f, WoodpeckerLeave = 1.5f;
         public const float ChainsawArrive = 0.5f, ChainsawLeave = 0.4f;
         public const float HelperWalk = 1.2f, HelperFirstBite = 0.5f, HelperLeave = 0.9f;
 
         public const float VisibleHalfArc = 62f;   // degrees either side of the camera that count as "in view"
         public const float MinSeparation = 24f;    // between axe / woodpecker / chainsaw
         public const float BeaverClearance = 26f;  // keep effects off the main beaver
+        /// <summary>The woodpecker sits at the beaver's head height: it needs a wider gap so the beaver never hides it.</summary>
+        public const float WoodpeckerBeaverClearance = 42f;
         public const float HelperSeparation = 19f;     // candidate spots are 20° apart → 16 spots, enough for 15 helpers
 
         public EngineState State { get; private set; }
@@ -264,7 +268,8 @@ namespace OneMoreBite.Core
             {
                 float a = Normalize(baseAngle + off);
                 if (Math.Abs(DeltaAngle(a, ctx.cameraAngleDeg)) > VisibleHalfArc) continue;          // must be in view
-                if (Math.Abs(DeltaAngle(a, ctx.beaverAngleDeg)) < BeaverClearance) continue;          // not on top of the beaver
+                float clearance = kind == ActionKind.Woodpecker ? WoodpeckerBeaverClearance : BeaverClearance;
+                if (Math.Abs(DeltaAngle(a, ctx.beaverAngleDeg)) < clearance) continue;                // not on / behind the beaver
                 bool free = true;
                 foreach (var e in State.active)
                 {
@@ -327,7 +332,9 @@ namespace OneMoreBite.Core
                     return e.t >= AxeEnd;
 
                 case ActionKind.Woodpecker:
-                    return Periodic(e, ctx, WoodpeckerArrive, 1f, GiftSettings.WoodpeckerPerSecond, WoodpeckerLeave);
+                    // one bite equivalent per beak strike, WoodpeckerPerSecond strikes per second
+                    return Periodic(e, ctx, WoodpeckerArrive, 1f / GiftSettings.WoodpeckerPerSecond, 1, WoodpeckerLeave,
+                                    Ticks(e.duration) * GiftSettings.WoodpeckerPerSecond);
 
                 case ActionKind.Chainsaw:
                     return Periodic(e, ctx, ChainsawArrive, 1f, GiftSettings.ChainsawPerSecond, ChainsawLeave);
@@ -365,9 +372,9 @@ namespace OneMoreBite.Core
             return true;
         }
 
-        bool Periodic(ActiveEffect e, EngineContext ctx, float firstAt, float period, int perTick, float leave)
+        bool Periodic(ActiveEffect e, EngineContext ctx, float firstAt, float period, int perTick, float leave, int count = -1)
         {
-            int n = Ticks(e.duration);
+            int n = count > 0 ? count : Ticks(e.duration);
             while (e.ticks < n && e.t >= firstAt + period * (e.ticks + 1))
             {
                 e.ticks++;

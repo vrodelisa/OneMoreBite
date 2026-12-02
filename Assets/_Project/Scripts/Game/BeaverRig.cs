@@ -6,19 +6,18 @@ using UnityEngine.Playables;
 namespace OneMoreBite.Game
 {
     /// <summary>
-    /// The modelled, rigged beaver (Resources/Beaver/Beaver.fbx, built by Art/Source/build_beaver.py).
+    /// Lisa's beaver (Tripo model, lightened and rigged by Art/Source/Tripo/rig_beaver.py → Resources/Beaver/Beaver.fbx).
     /// Animation is a PlayableGraph:
     ///   locomotion = Idle ↔ Walk ↔ Run blended by speed, one shared step phase (no foot-sliding pops);
+    ///     turning on the spot shuffles the feet too;
     ///   + Bite layer on the upper body (legs keep stepping while the beaver shuffles along the trunk),
     ///     its time is driven by the controller's bite phase so the chomp frame (0.5 s) = the damage moment;
     ///   + Jump layer while airborne.
-    /// On top, in LateUpdate: blinking (eye bones), body lean into turns, squash &amp; stretch on jump/land.
-    /// Same API as the old primitive BeaverView, so controller and helpers did not change.
+    /// On top, in LateUpdate: blinking (eyelid bones), body lean into turns, squash &amp; stretch on jump/land.
     /// </summary>
     public class BeaverRig : MonoBehaviour
     {
         public static readonly Color Fur = new Color32(128, 56, 27, 255);
-        public static readonly Color DarkCol = new Color32(62, 35, 23, 255);
         public static readonly Color HelperFur = new Color32(92, 46, 24, 255);   // darker, close to the main beaver's tail
 
         /// <summary>0..1 movement speed (1 = run).</summary>
@@ -37,10 +36,11 @@ namespace OneMoreBite.Game
         AnimationClip idleClip, walkClip, runClip, biteClip, jumpClip;
 
         float stepPhase, idleTime, biteWeight, jumpWeight, airTime = -1f;
-        float baseScale = 1f, squash, lean, lastYaw;
+        float baseScale = 1f, squash, lean, lastYaw, yawRate, turnShuffle;
         bool airborne;
-        Transform eyeL, eyeR;
-        Vector3 eyeLScale, eyeRScale, eyeLAxis, eyeRAxis;
+        Transform lidL, lidR;
+        Vector3 lidLScale, lidRScale, lidLAxis, lidRAxis;
+        Renderer lids;
         float blinkTimer = 2.5f, blinkT = -1f;
 
         public bool Ready => visual != null && graph.IsValid();
@@ -61,43 +61,31 @@ namespace OneMoreBite.Game
             var jaw = Find(visual, "jaw");
             if (jaw != null && transform.InverseTransformPoint(jaw.position).z < 0f) visual.localRotation = Quaternion.Euler(0, 180f, 0);
 
-            // materials by name (clay colours of the reference)
-            var fur = furOverride ?? Fur;
+            // one textured material; helpers get the same texture in a darker shade
+            var tint = Color.white;
+            if (furOverride.HasValue)
+            {
+                var f = furOverride.Value;
+                tint = new Color(f.r / Fur.r, f.g / Fur.g, f.b / Fur.b, 1f);
+            }
+            var mat = CharacterMaterials.Get("Beaver", "beaver", tint);
             foreach (var r in visual.GetComponentsInChildren<Renderer>(true))
             {
                 var mats = r.sharedMaterials;
-                var names = MaterialNames(r);
-                for (int i = 0; i < mats.Length; i++) mats[i] = MaterialFor(i < names.Count ? names[i] : "", fur);
+                for (int i = 0; i < mats.Length; i++) mats[i] = mat;
                 r.sharedMaterials = mats;
-                r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
+                r.shadowCastingMode = r.name == "Lids" ? UnityEngine.Rendering.ShadowCastingMode.Off : UnityEngine.Rendering.ShadowCastingMode.On;
                 if (r.name == "Tuft") r.enabled = tuft;
+                if (r.name == "Lids") { lids = r; r.enabled = false; }
                 if (r is SkinnedMeshRenderer smr) smr.updateWhenOffscreen = false;
             }
 
-            eyeL = Find(visual, "eye.L"); eyeR = Find(visual, "eye.R");
-            if (eyeL != null) { eyeLScale = eyeL.localScale; eyeLAxis = UpAxis(eyeL); }
-            if (eyeR != null) { eyeRScale = eyeR.localScale; eyeRAxis = UpAxis(eyeR); }
+            lidL = Find(visual, "lid.L"); lidR = Find(visual, "lid.R");
+            if (lidL != null) { lidLScale = Vector3.one; lidLAxis = LongAxis(lidL); }
+            if (lidR != null) { lidRScale = Vector3.one; lidRAxis = LongAxis(lidR); }
 
             BuildGraph();
             lastYaw = transform.eulerAngles.y;
-        }
-
-        // FBX material slots are named Fur / Dark / White / Black / Tuft (see BeaverImport).
-        List<string> MaterialNames(Renderer r)
-        {
-            var list = new List<string>();
-            foreach (var m in r.sharedMaterials) list.Add(m != null ? m.name.Replace(" (Instance)", "") : "");
-            return list;
-        }
-
-        static Material MaterialFor(string name, Color fur)
-        {
-            if (name.StartsWith("Fur")) return ProtoMaterials.Solid(fur);
-            if (name.StartsWith("Dark")) return ProtoMaterials.Solid(DarkCol);
-            if (name.StartsWith("White")) return ProtoMaterials.Solid(new Color32(244, 240, 230, 255));
-            if (name.StartsWith("Black")) return ProtoMaterials.Solid(new Color32(20, 16, 14, 255));
-            if (name.StartsWith("Tuft")) return ProtoMaterials.Solid(fur * 0.82f);
-            return ProtoMaterials.Solid(fur);
         }
 
         static Transform Find(Transform root, string name)
@@ -111,8 +99,8 @@ namespace OneMoreBite.Game
             return null;
         }
 
-        /// <summary>Local axis of a bone that points closest to world up (for a vertical eye squash).</summary>
-        static Vector3 UpAxis(Transform t)
+        /// <summary>Local axis of a lid bone that points closest to world up: the lid closes along it.</summary>
+        static Vector3 LongAxis(Transform t)
         {
             Vector3[] axes = { Vector3.right, Vector3.up, Vector3.forward };
             Vector3 best = Vector3.up; float bestDot = 0f;
@@ -210,15 +198,25 @@ namespace OneMoreBite.Game
             float dt = Time.deltaTime;
             if (dt <= 0f) return;
 
-            // ── locomotion: Idle → Walk (0..0.5) → Run (0.5..1), one shared normalized step phase
+            float yaw = transform.eulerAngles.y;
+            yawRate = Mathf.DeltaAngle(lastYaw, yaw) / dt;
+            lastYaw = yaw;
+
+            // turning on the spot: little shuffling steps (a beaver turns its whole body, there is no neck)
             float s = Mathf.Clamp01(Speed01);
-            float wIdle = 1f - Mathf.Clamp01(s / 0.22f);
-            float wRun = Mathf.Clamp01((s - 0.5f) / 0.4f);
+            float wantShuffle = s < 0.15f ? Mathf.Clamp01((Mathf.Abs(yawRate) - 25f) / 140f) : 0f;
+            turnShuffle = Mathf.MoveTowards(turnShuffle, wantShuffle, dt / 0.15f);
+            float sLoco = Mathf.Max(s, turnShuffle * 0.32f);
+
+            // ── locomotion: Idle → Walk (0..0.5) → Run (0.5..1), one shared normalized step phase
+            float wIdle = 1f - Mathf.Clamp01(sLoco / 0.22f);
+            float wRun = Mathf.Clamp01((sLoco - 0.5f) / 0.4f);
             float wWalk = Mathf.Clamp01(1f - wIdle - wRun);
             loco.SetInputWeight(0, wIdle); loco.SetInputWeight(1, wWalk); loco.SetInputWeight(2, wRun);
             float metres = s * FullSpeed / Mathf.Max(0.3f, baseScale);
             float cyclesPerSecond = Mathf.Lerp(metres / 0.75f, metres / 2.4f * 1.6f, wRun); // short legs: quick waddling steps
-            stepPhase = Mathf.Repeat(stepPhase + dt * Mathf.Max(cyclesPerSecond, s > 0.01f ? 0.8f : 0f), 1f);
+            cyclesPerSecond = Mathf.Max(cyclesPerSecond, turnShuffle * 1.6f);
+            stepPhase = Mathf.Repeat(stepPhase + dt * Mathf.Max(cyclesPerSecond, sLoco > 0.01f ? 0.8f : 0f), 1f);
             walk.SetTime(stepPhase * walkClip.length);
             run.SetTime(stepPhase * runClip.length);
             idleTime = Mathf.Repeat(idleTime + dt, idleClip.length);
@@ -247,9 +245,6 @@ namespace OneMoreBite.Game
             if (dt <= 0f) return;
 
             // weight shift: lean into turns a little (body inertia), never on the camera's account
-            float yaw = transform.eulerAngles.y;
-            float yawRate = Mathf.DeltaAngle(lastYaw, yaw) / dt;
-            lastYaw = yaw;
             lean = Mathf.Lerp(lean, Mathf.Clamp(-yawRate * 0.025f, -9f, 9f) * Mathf.Clamp01(Speed01 * 3f), dt * 6f);
 
             // squash & stretch on jump / land (volume-preserving), relaxes back
@@ -259,27 +254,28 @@ namespace OneMoreBite.Game
             var baseRot = visual.localRotation.eulerAngles.y > 90f ? 180f : 0f;
             visual.localRotation = Quaternion.Euler(0, baseRot, lean);
 
-            // blink every 2.2–5.5 s
+            // blink every 2.2–5.5 s: the lids slide down over the eyes and back (0.16 s)
             blinkTimer -= dt;
             if (blinkTimer <= 0f) { blinkT = 0f; blinkTimer = Random.Range(2.2f, 5.5f); }
-            float open = 1f;
+            float closed = 0f;
             if (blinkT >= 0f)
             {
                 blinkT += dt;
-                open = Mathf.Abs(blinkT / 0.16f * 2f - 1f);
-                if (blinkT > 0.16f) { blinkT = -1f; open = 1f; }
+                closed = 1f - Mathf.Abs(blinkT / 0.16f * 2f - 1f);
+                if (blinkT > 0.16f) { blinkT = -1f; closed = 0f; }
             }
-            Blink(eyeL, eyeLScale, eyeLAxis, open);
-            Blink(eyeR, eyeRScale, eyeRAxis, open);
+            Lid(lidL, lidLScale, lidLAxis, closed);
+            Lid(lidR, lidRScale, lidRAxis, closed);
+            if (lids != null) lids.enabled = closed > 0.02f;
         }
 
-        static void Blink(Transform eye, Vector3 baseScale, Vector3 axis, float open)
+        static void Lid(Transform lid, Vector3 baseScale, Vector3 axis, float closed)
         {
-            if (eye == null) return;
+            if (lid == null) return;
             var sc = baseScale;
-            float f = Mathf.Max(0.08f, open);
+            float f = Mathf.Max(0.02f, Mathf.SmoothStep(0f, 1f, closed));
             if (axis == Vector3.right) sc.x *= f; else if (axis == Vector3.up) sc.y *= f; else sc.z *= f;
-            eye.localScale = sc;
+            lid.localScale = sc;
         }
 
         void OnDestroy()

@@ -59,6 +59,9 @@ desktop.ini
 # Claude local settings
 .claude/settings.local.json
 
+# Working captures from the Unity CLI (the ones worth keeping are copied to Docs/Screenshots)
+/Screenshots/
+
 # Blender auto-backups
 *.blend1
 *.blend2
