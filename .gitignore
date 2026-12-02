@@ -68,3 +68,8 @@ desktop.ini
 
 # Python caches from the Blender build scripts
 __pycache__/
+
+# Lisa's original Meshy trees (2.1 GB, kept locally in Art/Source/Meshy/<Tree>/, see SOURCE.txt) and the
+# light working .blend files rebuilt from them by build_tree.py
+/Art/Source/Meshy/*/Meshy_AI_*
+/Art/Source/Meshy/*/*.blend

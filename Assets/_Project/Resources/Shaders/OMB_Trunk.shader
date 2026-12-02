@@ -2,6 +2,8 @@
 // close up and falls with the tree): chalk-white birch bark with thin horizontal lenticels, dark "eye" patches
 // where branches were, faint peeling strips, and rough dark fissured bark at the foot. Where the beaver has
 // chewed, the vertex colour takes over (A = bark left, RGB = fresh light wood).
+// _BARK_TEXTURE (Lisa's Meshy trees): the bark is a strip baked from the model's own trunk just above the
+// lower trunk (u = around, v = up from _BarkTop), repeated mirrored downwards so it joins the model seamlessly.
 Shader "OneMoreBite/Trunk"
 {
     Properties
@@ -11,6 +13,11 @@ Shader "OneMoreBite/Trunk"
         _Base ("Foot bark", Color) = (0.30, 0.27, 0.23, 1)
         _YOffset ("Pivot height", Float) = 0
         _Wrap ("Light Wrap", Range(0,1)) = 0.3
+        _BarkMap ("Bark strip", 2D) = "white" {}
+        _BarkNormal ("Bark normal", 2D) = "bump" {}
+        _BarkTop ("Strip bottom height (top of the lower trunk)", Float) = 1.4
+        _BarkBand ("Strip height", Float) = 1.4
+        _BarkFlipU ("Flip around", Float) = 0
     }
     SubShader
     {
@@ -21,6 +28,7 @@ Shader "OneMoreBite/Trunk"
             half4 _White, _Dark, _Base;
             float _YOffset;
             half _Wrap;
+            float _BarkTop, _BarkBand, _BarkFlipU;
         CBUFFER_END
         ENDHLSL
 
@@ -35,7 +43,10 @@ Shader "OneMoreBite/Trunk"
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
             #pragma multi_compile_fog
+            #pragma multi_compile_local _ _BARK_TEXTURE
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            TEXTURE2D(_BarkMap); SAMPLER(sampler_BarkMap);
+            TEXTURE2D(_BarkNormal); SAMPLER(sampler_BarkNormal);
 
             struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; half4 color : COLOR; };
             struct Varyings { float4 positionCS : SV_POSITION; float3 positionWS : TEXCOORD0; float3 normalWS : TEXCOORD1; half4 color : TEXCOORD2; float3 posOS : TEXCOORD3; half fog : TEXCOORD4; };
@@ -86,17 +97,53 @@ Shader "OneMoreBite/Trunk"
 
             half4 frag (Varyings i) : SV_Target
             {
-                half bump;
+                half3 n = normalize(i.normalWS);
+                half bump = 0;
+            #if defined(_BARK_TEXTURE)
+                // strip coordinates: around the trunk, and mirrored down from the model's lowest ring
+                float y = i.posOS.y + _YOffset;
+                float ang = atan2(i.posOS.z, i.posOS.x);
+                float u = ang / (2.0 * PI) + 0.5;
+                if (_BarkFlipU > 0.5) u = 1.0 - u;
+                float u2 = frac(u + 0.5);                                    // continuous across the atan2 seam
+                float2 du = float2(ddx(u), ddy(u)), du2 = float2(ddx(u2), ddy(u2));
+                if (dot(du2, du2) < dot(du, du)) du = du2;
+                float tb = max(0.0, (_BarkTop - y) / _BarkBand);
+                float ph = fmod(tb, 2.0);
+                float v = ph < 1.0 ? ph : 2.0 - ph;
+                float vs = ph < 1.0 ? -1.0 : 1.0;                            // +v of the strip points down or up
+                float2 dv = float2(ddx(v), ddy(v));
+                if (abs(dv.x) + abs(dv.y) > 0.5) dv = 0;
+                float2 uv = float2(u, v);
+                half3 barkTex = SAMPLE_TEXTURE2D_GRAD(_BarkMap, sampler_BarkMap, uv, float2(du.x, dv.x), float2(du.y, dv.y)).rgb;
+                half3 nTS = UnpackNormal(SAMPLE_TEXTURE2D_GRAD(_BarkNormal, sampler_BarkNormal, uv, float2(du.x, dv.x), float2(du.y, dv.y)));
+                // tangent frame of the cylinder: T = around (+u), B = along +v of the strip
+                float3 tOS = float3(-sin(ang), 0, cos(ang)) * (_BarkFlipU > 0.5 ? -1.0 : 1.0);
+                float3 tWS = normalize(TransformObjectToWorldDir(tOS));
+                float3 bWS = normalize(TransformObjectToWorldDir(float3(0, vs, 0)));
+                half3 nBark = normalize(nTS.x * tWS + nTS.y * bWS + nTS.z * n);
+                half barkLeft = saturate(i.color.a);
+                half3 albedo = lerp(i.color.rgb, barkTex, barkLeft);
+                n = normalize(lerp(n, nBark, barkLeft));
+            #else
                 half3 bark = Bark(i.posOS, bump);
                 half3 albedo = lerp(i.color.rgb, bark, saturate(i.color.a));
-                half3 n = normalize(i.normalWS);
                 // tiny carved feel: darken grooves slightly with the bump value
                 albedo *= 1 - 0.18 * bump * i.color.a;
+            #endif
                 Light l = GetMainLight(TransformWorldToShadowCoord(i.positionWS));
-                half ndl = saturate((dot(n, l.direction) + _Wrap) / (1 + _Wrap));
                 half3 viewDir = normalize(GetWorldSpaceViewDir(i.positionWS));
+            #if defined(_BARK_TEXTURE)
+                // exactly the light of OMB_TreeLit, so the lower trunk and Lisa's model above it read as one trunk
+                half ndl = saturate((dot(n, l.direction) + 0.45) / 1.45);
+                half back = pow(saturate(dot(-viewDir, l.direction)), 3) * 0.3;
+                half rim = pow(1 - saturate(dot(n, viewDir)), 3) * 0.08;
+                half3 col = albedo * (l.color * (ndl + back) * l.shadowAttenuation + SampleSH(n)) + rim * SampleSH(n);
+            #else
+                half ndl = saturate((dot(n, l.direction) + _Wrap) / (1 + _Wrap));
                 half rim = pow(1 - saturate(dot(n, viewDir)), 3) * 0.12;
                 half3 col = albedo * (l.color * ndl * l.shadowAttenuation + SampleSH(n)) + rim * SampleSH(n);
+            #endif
                 return half4(MixFog(col, i.fog), 1);
             }
             ENDHLSL

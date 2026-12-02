@@ -1,0 +1,20 @@
+Исходные модели деревьев Лизы, сделанные в Meshy (получены 02.12.2026, архивы Meshy_AI_*.zip из Telegram).
+Оригиналы лежат здесь без изменений (FBX + текстуры), но в git не входят: вместе это 2,1 ГБ (см. .gitignore).
+Копии архивов также остались у Лизы в «Загрузки/Telegram Desktop».
+
+Maple/    Meshy_AI_A_MAPLE_TREE_20260310_texture            клён, 10,6 млн треугольников, текстуры 2048
+Spruce/   Meshy_AI_Snowy_Evergreen_20261130_texture         снежная ель, 7,8 млн, 4096
+Sakura/   Meshy_AI_stylized_japanese_sakura_tree_model_...  сакура, 7,9 млн, 4096
+Oak/      Meshy_AI_Emerald_Oak_20261022_texture             дуб, 7,7 млн, 2048
+Willow/   Meshy_AI_Golden_Willow_20261105_texture           ива, 7,7 млн, 2048
+Baobab/   Meshy_AI_Baobab_Awakening_20261115_texture        баобаб, 5,9 млн, 4096
+Cattails/ Meshy_AI_Cattails_in_the_Marsh_20261107_texture   камыши (озеро ивы), 2 тыс. треугольников
+
+Игровые версии строит build_tree.py (запуск в шапке скрипта) → Assets/_Project/Resources/Trees/<Tree>/:
+  crown.fbx      — дерево выше нижнего ствола, облегчённое (110–360 тыс. треугольников), с исходной UV-развёрткой
+                   и родными текстурами Meshy (crown_albedo / crown_normal = копии оригиналов);
+  far.fbx        — фоновое «лепное» дерево (~10 тыс.) + far_albedo, для лесов на картах;
+  bark_*.png     — полоса коры, запечённая с собственного ствола модели, для нижнего ствола в игре.
+Затем: clean_crown.py (убирает рваные длинные треугольники после упрощения), far_colours.py (веса ветра фона),
+match_bark.py (подгоняет цвет полосы коры к текстуре модели на стыке). *_light.blend — рабочие файлы (локально).
+Камыши переносит Art/Source/Nature/build_nature_kit.py → Resources/Nature/cattails.

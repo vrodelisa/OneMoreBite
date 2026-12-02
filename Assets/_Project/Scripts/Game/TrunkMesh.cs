@@ -16,41 +16,50 @@ namespace OneMoreBite.Game
         public static readonly Color WoodLight = new Color(0.95f, 0.86f, 0.68f);
         public static readonly Color WoodDeep = new Color(0.90f, 0.78f, 0.58f);
 
-        /// <summary>Notch radius reduction at height <paramref name="y"/> for a side whose max depth is <paramref name="d"/>.</summary>
-        public static float NotchProfile(float y, float notchY, float d)
-        {
-            if (d <= 0f) return 0f;
-            float halfHeight = 0.10f + 1.0f * d;           // deeper notches are taller, like real beaver cuts
-            float t = Mathf.Abs(y - notchY) / halfHeight;
-            if (t >= 1f) return 0f;
-            float p = 1f - t;
-            p = p * (2f - p);                               // rounded bowl
-            return d * p;
-        }
+        /// <summary>Notch radius reduction at height <paramref name="y"/> for a side whose max depth is <paramref name="d"/>
+        /// (birch-style bowl around <paramref name="notchY"/>).</summary>
+        public static float NotchProfile(float y, float notchY, float d) => Bowl.Cut(y, d, notchY);
+
+        static readonly NotchShape Bowl = new NotchShape();
+
+        /// <param name="segDepth">Notch depth in metres per radial segment (length = segments).</param>
+        public static void Build(Mesh mesh, float y0, float y1, float ringStep, Func<float, float> radiusAtY,
+            float[] segDepth, float notchY, Func<float, float, Color> barkColor, Cap cap, float yOrigin)
+            => Build(mesh, y0, y1, ringStep, radiusAtY, segDepth, notchY, barkColor, cap, yOrigin, Bowl);
 
         /// <param name="segDepth">Notch depth in metres per radial segment (length = segments).</param>
         /// <param name="yOrigin">Subtracted from all Y so the mesh can live under a pivot.</param>
         public static void Build(Mesh mesh, float y0, float y1, float ringStep, Func<float, float> radiusAtY,
-            float[] segDepth, float notchY, Func<float, float, Color> barkColor, Cap cap, float yOrigin)
+            float[] segDepth, float notchY, Func<float, float, Color> barkColor, Cap cap, float yOrigin, NotchShape shape)
         {
             int segs = segDepth.Length;
-            int rings = Mathf.Max(2, Mathf.CeilToInt((y1 - y0) / ringStep) + 1);
+            // ring heights: even steps plus the shape's sharp edges (the ledge floor must be flat, not a ramp)
+            var heights = new List<float>();
+            int n0 = Mathf.Max(1, Mathf.CeilToInt((y1 - y0) / ringStep));
+            for (int j = 0; j <= n0; j++) heights.Add(Mathf.Lerp(y0, y1, j / (float)n0));
+            foreach (var e in shape.Edges())
+                if (e > y0 + 0.0005f && e < y1 - 0.0005f) heights.Add(e);
+            heights.Sort();
+            for (int j = heights.Count - 1; j > 0; j--) if (heights[j] - heights[j - 1] < 0.0004f) heights.RemoveAt(j);
+            int rings = heights.Count;
             var verts = new List<Vector3>((segs + 1) * rings + segs * 2 + 1);
             var cols = new List<Color>(verts.Capacity);
             var tris = new List<int>(segs * rings * 6 + segs * 6);
 
             for (int j = 0; j < rings; j++)
             {
-                float y = Mathf.Lerp(y0, y1, j / (float)(rings - 1));
+                float y = heights[j];
                 float baseR = radiusAtY(y);
                 for (int i = 0; i <= segs; i++)
                 {
                     int si = i % segs;
                     float a = si / (float)segs * Mathf.PI * 2f;
-                    float cut = NotchProfile(y, notchY, segDepth[si]);
+                    float cut = shape.Cut(y, segDepth[si], notchY);
                     float r = Mathf.Max(0.015f, baseR - cut);
                     verts.Add(new Vector3(Mathf.Cos(a) * r, y - yOrigin, Mathf.Sin(a) * r));
-                    cols.Add(SurfaceColor(barkColor(a, y), cut, y));
+                    // colour looks 1.5 mm higher: the ring just under the ledge floor is wood, so the floor is all light wood
+                    float cutC = shape.Ledge ? shape.Cut(y + 0.0015f, segDepth[si], notchY) : cut;
+                    cols.Add(SurfaceColor(barkColor(a, y), cutC, y));
                 }
             }
             int row = segs + 1;
@@ -74,7 +83,7 @@ namespace OneMoreBite.Game
                 for (int i = 0; i < segs; i++)
                 {
                     float a = i / (float)segs * Mathf.PI * 2f;
-                    float r = Mathf.Max(0.015f, baseR - NotchProfile(y, notchY, segDepth[i]));
+                    float r = Mathf.Max(0.015f, baseR - shape.Cut(y, segDepth[i], notchY));
                     verts.Add(new Vector3(Mathf.Cos(a) * r * 0.9f, y - yOrigin, Mathf.Sin(a) * r * 0.9f));
                     var wd = WoodDeep; wd.a = 0f; cols.Add(wd);
                     verts.Add(new Vector3(Mathf.Cos(a) * r, y - yOrigin, Mathf.Sin(a) * r));
@@ -145,6 +154,57 @@ namespace OneMoreBite.Game
             c = Color.Lerp(c, c * 0.88f, n * 0.5f);
             float baseDark = Mathf.Clamp01(1f - y / 0.35f) * 0.55f;
             return Color.Lerp(c, new Color(0.36f, 0.33f, 0.29f), baseDark);
+        }
+    }
+
+    /// <summary>
+    /// Shape of the bite notch over the height, for a side chewed <c>d</c> metres deep.
+    /// Bowl (birch, maple): a rounded bowl around the bite height, like a beaver's cut on a thin trunk.
+    /// Ledge (thick trees): the lower trunk stays whole below <see cref="FloorY"/> and its top becomes a flat floor —
+    /// the step the beaver jumps on when the notch gets too deep to reach from the ground; above the floor the cut
+    /// goes straight in (a wall the beaver chews) and closes with a sloping roof, taller as it deepens so the beaver
+    /// standing on the floor fits inside.
+    /// </summary>
+    public sealed class NotchShape
+    {
+        public bool Ledge;
+        public float FloorY = 0.24f;
+        /// <summary>Bowl: half height = 0.10 + BowlK × depth.</summary>
+        public float BowlK = 1.0f;
+
+        public float Cut(float y, float d, float notchY)
+        {
+            if (d <= 0f) return 0f;
+            if (!Ledge)
+            {
+                float halfHeight = 0.10f + BowlK * d;           // deeper notches are taller, like real beaver cuts
+                float t = Mathf.Abs(y - notchY) / halfHeight;
+                if (t >= 1f) return 0f;
+                float p = 1f - t;
+                p = p * (2f - p);                                // rounded bowl
+                return d * p;
+            }
+            if (y < FloorY) return 0f;
+            float top = WallTop(d);
+            if (y <= top) return d;
+            float roof = 0.12f + 0.55f * d;
+            float k = (y - top) / roof;
+            if (k >= 1f) return 0f;
+            float q = 1f - k;
+            return d * q * q * (3f - 2f * q);
+        }
+
+        /// <summary>Top of the straight wall above the floor (room for the beaver standing on the floor).</summary>
+        public float WallTop(float d) => FloorY + Mathf.Lerp(0.30f, 0.88f, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.04f, 0.45f, d)));
+
+        /// <summary>Heights where the surface has a sharp edge (extra mesh rings there).</summary>
+        public IEnumerable<float> Edges()
+        {
+            if (!Ledge) yield break;
+            yield return FloorY - 0.003f;
+            yield return FloorY - 0.001f;
+            yield return FloorY;
+            yield return FloorY + 0.004f;
         }
     }
 }

@@ -2,77 +2,133 @@ using System;
 using System.Collections;
 using OneMoreBite.Core;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace OneMoreBite.Game
 {
     /// <summary>
-    /// Central tree. Stage 2: TEMPORARY birch built from procedural meshes and primitives.
-    /// The lower trunk is two procedural pieces split at the notch height so that the upper part
-    /// can fall while the stump with its light cut stays in place.
+    /// Central tree. The lower trunk (ground → <see cref="TreeLook.LowerTop"/>) is built here: a straight trunk the
+    /// beaver can walk around, split at <see cref="NotchY"/> so the upper part can fall while the stump stays,
+    /// with the bite notch cut where the beaver chews. Above it sits Lisa's Meshy model (birch: procedural bark
+    /// + clay crown). The lower trunk of the Meshy trees wears bark baked from the model's own trunk.
+    /// The stump part has a real collider: the beaver stands on the notch floor of thick trees.
     /// </summary>
     public class TreeView : MonoBehaviour
     {
         public const int Segments = 64;
 
+        public TreeId Id { get; private set; }
+        public TreeLook Look { get; private set; }
         public float TrunkRadius { get; private set; } = 0.34f;
         public float NotchY { get; private set; } = 0.5f;
         public float Height { get; private set; } = 10f;
-        const float LowerTop = 1.15f;
+        public float LowerTop { get; private set; } = 1.15f;
+        public NotchShape Shape { get; private set; } = new NotchShape();
+        public bool Ledge => Shape.Ledge;
+        public float FloorY => Shape.FloorY;
+        /// <summary>Collider of the stump part (ground → NotchY), rebuilt with every bite / heal.</summary>
+        public MeshCollider StumpCollider { get; private set; }
 
-        Transform upper;
+        Transform upper, hinge;
         Mesh bottomMesh, topMesh;
         readonly float[] segDepth = new float[Segments];
         Func<float, float> radiusAtY;
         Func<float, float, Color> bark;
         public bool IsFalling { get; private set; }
         public Transform Upper => upper;
+        /// <summary>Half the width of the crown (for the resting angle after the fall).</summary>
+        float crownHalfWidth = 3f;
 
         public void Build(TreeId id)
         {
             for (int i = transform.childCount - 1; i >= 0; i--) Destroy(transform.GetChild(i).gameObject);
             Array.Clear(segDepth, 0, segDepth.Length);
             IsFalling = false;
+            transform.rotation = Quaternion.identity;
 
-            // Only the birch exists in stage 2; other species reuse it until stage 5.
-            TrunkRadius = 0.34f; NotchY = 0.5f; Height = 10f;
+            Id = id;
+            Look = TreeLook.Get(id);
+            TrunkRadius = Look.TrunkRadius; NotchY = Look.NotchY; Height = Look.Height; LowerTop = Look.LowerTop;
+            Shape = new NotchShape { Ledge = Look.Ledge, FloorY = Look.FloorY, BowlK = id == TreeId.Maple ? 0.8f : 1.0f };
             float r = TrunkRadius;
-            radiusAtY = y => y <= LowerTop ? r : Mathf.Lerp(r, r * 0.42f, (y - LowerTop) / (Height - LowerTop));
-            bark = TrunkMesh.BirchBark;
+            bool birch = Look.Folder == null;
+            if (birch)
+            {
+                float lt = LowerTop, h = Height;
+                radiusAtY = y => y <= lt ? r : Mathf.Lerp(r, r * 0.42f, (y - lt) / (h - lt));
+                bark = TrunkMesh.BirchBark;
+            }
+            else
+            {
+                // straight trunk, a hint of root flare in the last few centimetres (the beaver still reaches it)
+                // above the top it tucks a few centimetres into Lisa's model, closing the slivers between the
+                // round lower trunk and the model's (decimated) bottom ring
+                float lt = LowerTop;
+                radiusAtY = y => y > lt ? r * 0.985f : y >= 0.12f ? r : r * (1f + 0.05f * Sq(1f - y / 0.12f));
+                bark = (a, y) => Color.white;
+            }
 
             bottomMesh = new Mesh { name = "TrunkBottom" };
             topMesh = new Mesh { name = "TrunkTop" };
-            MakeMeshObject("TrunkBottom", transform, Vector3.zero, bottomMesh, 0f);
+            var bottom = MakeMeshObject("TrunkBottom", transform, bottomMesh, 0f);
+            StumpCollider = bottom.AddComponent<MeshCollider>();
 
             upper = new GameObject("Upper").transform;
             upper.SetParent(transform, false);
             upper.localPosition = new Vector3(0, NotchY, 0);
-            MakeMeshObject("TrunkTop", upper, Vector3.zero, topMesh, NotchY);
+            MakeMeshObject("TrunkTop", upper, topMesh, NotchY);
 
-            var upperTrunk = new Mesh { name = "TrunkUpper" };
-            TrunkMesh.Build(upperTrunk, LowerTop, Height, 0.12f, radiusAtY, new float[Segments], -10f, bark, TrunkMesh.Cap.None, NotchY);
-            MakeMeshObject("TrunkUpper", upper, Vector3.zero, upperTrunk, NotchY);
-
-            BuildBirchCrown(upper);
+            if (birch)
+            {
+                var upperTrunk = new Mesh { name = "TrunkUpper" };
+                TrunkMesh.Build(upperTrunk, LowerTop, Height, 0.12f, radiusAtY, new float[Segments], -10f, bark, TrunkMesh.Cap.None, NotchY);
+                MakeMeshObject("TrunkUpper", upper, upperTrunk, NotchY);
+                BuildBirchCrown(upper);
+                crownHalfWidth = 2.6f;
+            }
+            else BuildModelCrown(upper);
             RebuildLower();
         }
 
-        static Material trunkMat;
+        static float Sq(float x) => x * x;
 
-        /// <param name="yOffset">Height of this mesh's pivot above the ground, so the bark pattern is continuous.</param>
-        void MakeMeshObject(string name, Transform parent, Vector3 pos, Mesh mesh, float yOffset)
+        static Material birchTrunkMat;
+        static readonly System.Collections.Generic.Dictionary<TreeId, Material> trunkMats = new System.Collections.Generic.Dictionary<TreeId, Material>();
+        static readonly System.Collections.Generic.Dictionary<TreeId, Material> crownMats = new System.Collections.Generic.Dictionary<TreeId, Material>();
+
+        Material TrunkMaterial()
+        {
+            var sh = Shader.Find("OneMoreBite/Trunk");
+            if (Look.Folder == null)
+            {
+                if (birchTrunkMat == null) birchTrunkMat = sh != null ? new Material(sh) { name = "BirchTrunk" } : ProtoMaterials.VertexColored;
+                return birchTrunkMat;
+            }
+            if (trunkMats.TryGetValue(Id, out var m) && m != null) return m;
+            m = new Material(sh) { name = Look.Folder + "Trunk" };
+            var albedo = Resources.Load<Texture2D>("Trees/" + Look.Folder + "/bark_albedo");
+            var normal = Resources.Load<Texture2D>("Trees/" + Look.Folder + "/bark_normal");
+            if (albedo == null) Debug.LogError("[OMB] missing bark for " + Look.Folder);
+            m.SetTexture("_BarkMap", albedo);
+            if (normal != null) m.SetTexture("_BarkNormal", normal);
+            m.SetFloat("_BarkTop", LowerTop);
+            m.SetFloat("_BarkBand", Look.BarkBand);
+            m.SetFloat("_BarkFlipU", 1f);                 // the FBX axis conversion mirrors the strip around the trunk
+            m.EnableKeyword("_BARK_TEXTURE");
+            trunkMats[Id] = m;
+            return m;
+        }
+
+        /// <param name="yOffset">Height of this mesh's pivot above the ground, so the bark is continuous.</param>
+        GameObject MakeMeshObject(string name, Transform parent, Mesh mesh, float yOffset)
         {
             var go = new GameObject(name);
             go.transform.SetParent(parent, false);
-            go.transform.localPosition = pos;
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             var mr = go.AddComponent<MeshRenderer>();
-            if (trunkMat == null)
-            {
-                var sh = Shader.Find("OneMoreBite/Trunk");
-                trunkMat = sh != null ? new Material(sh) { name = "BirchTrunk" } : ProtoMaterials.VertexColored;
-            }
-            mr.sharedMaterial = trunkMat;
+            mr.sharedMaterial = TrunkMaterial();
             var mpb = new MaterialPropertyBlock(); mpb.SetFloat("_YOffset", yOffset); mr.SetPropertyBlock(mpb);
+            return go;
         }
 
         static Material crownMat;
@@ -90,6 +146,41 @@ namespace OneMoreBite.Game
             foreach (var r in go.GetComponentsInChildren<Renderer>()) r.sharedMaterial = crownMat;
         }
 
+        /// <summary>Lisa's Meshy tree above the lower trunk (Resources/Trees/&lt;Folder&gt;/crown.fbx).</summary>
+        void BuildModelCrown(Transform parent)
+        {
+            var prefab = Resources.Load<GameObject>("Trees/" + Look.Folder + "/crown");
+            if (prefab == null) { Debug.LogError("[OMB] Trees/" + Look.Folder + "/crown missing"); return; }
+            var go = Instantiate(prefab, parent, false);
+            go.name = "Crown";
+            go.transform.localPosition = new Vector3(0, -NotchY, 0);   // the model is measured from the ground
+            var mat = CrownMaterial(Id, Look);
+            var b = new Bounds(); bool any = false;
+            foreach (var r in go.GetComponentsInChildren<Renderer>())
+            {
+                r.sharedMaterial = mat;
+                r.shadowCastingMode = ShadowCastingMode.On;
+                if (any) b.Encapsulate(r.bounds); else { b = r.bounds; any = true; }
+            }
+            crownHalfWidth = any ? Mathf.Max(b.extents.x, b.extents.z) : 3f;
+        }
+
+        public static Material CrownMaterial(TreeId id, TreeLook look)
+        {
+            if (crownMats.TryGetValue(id, out var m) && m != null) return m;
+            m = new Material(Shader.Find("OneMoreBite/TreeLit")) { name = look.Folder + "Crown" };
+            m.SetTexture("_BaseMap", Resources.Load<Texture2D>("Trees/" + look.Folder + "/crown_albedo"));
+            var n = Resources.Load<Texture2D>("Trees/" + look.Folder + "/crown_normal");
+            if (n != null) m.SetTexture("_NormalMap", n);
+            m.SetFloat("_Wind", look.Wind);
+            m.SetFloat("_FocusFade", 1f);      // the central tree makes way for the beaver (camera → beaver line)
+            crownMats[id] = m;
+            return m;
+        }
+
+        /// <summary>Angular spread of a bite (degrees): about half a metre of trunk surface, never less than 16°.</summary>
+        float SigmaDeg => Mathf.Max(16f, 0.5f / TrunkRadius * Mathf.Rad2Deg);
+
         /// <summary>Recompute notch depths from the round state and rebuild the two lower meshes.</summary>
         public void UpdateDamage(RoundData d)
         {
@@ -98,7 +189,7 @@ namespace OneMoreBite.Game
             float frac = Mathf.Pow(Mathf.Clamp01(d.progress / (float)sp.FullAmount), 0.42f);
             var smoothed = new float[Segments];
             float max = 0f;
-            const float sigma = 16f;
+            float sigma = SigmaDeg;
             for (int i = 0; i < Segments; i++)
             {
                 float a = i * 360f / Segments;
@@ -121,62 +212,86 @@ namespace OneMoreBite.Game
 
         void RebuildLower()
         {
-            TrunkMesh.Build(bottomMesh, 0f, NotchY, 0.03f, radiusAtY, segDepth, NotchY, bark, TrunkMesh.Cap.AtTop, 0f);
-            TrunkMesh.Build(topMesh, NotchY, LowerTop, 0.03f, radiusAtY, segDepth, NotchY, bark, TrunkMesh.Cap.AtBottom, NotchY);
+            TrunkMesh.Build(bottomMesh, 0f, NotchY, 0.03f, radiusAtY, segDepth, NotchY, bark, TrunkMesh.Cap.AtTop, 0f, Shape);
+            float top = Look != null && Look.Folder != null ? LowerTop + 0.06f : LowerTop;
+            TrunkMesh.Build(topMesh, NotchY, top, 0.03f, radiusAtY, segDepth, NotchY, bark, TrunkMesh.Cap.AtBottom, NotchY, Shape);
+            if (StumpCollider != null)
+            {
+                StumpCollider.sharedMesh = null;       // re-cook with the new notch
+                StumpCollider.sharedMesh = bottomMesh;
+            }
+        }
+
+        /// <summary>Notch depth at a side angle (interpolated between the mesh segments).</summary>
+        public float DepthAt(float angleDeg)
+        {
+            float f = Mathf.Repeat(angleDeg, 360f) / 360f * Segments;
+            int i0 = Mathf.FloorToInt(f) % Segments, i1 = (i0 + 1) % Segments;
+            return Mathf.Lerp(segDepth[i0], segDepth[i1], f - Mathf.Floor(f));
         }
 
         /// <summary>Distance from the trunk axis to its surface at a side angle and height (smaller inside the notch).</summary>
         public float SurfaceRadius(float angleDeg, float y)
         {
-            int seg = Mathf.RoundToInt(angleDeg / 360f * Segments) % Segments;
-            if (seg < 0) seg += Segments;
-            return TrunkRadius - TrunkMesh.NotchProfile(y, NotchY, segDepth[seg]);
+            float baseR = radiusAtY != null ? radiusAtY(Mathf.Max(0f, y)) : TrunkRadius;
+            return baseR - Shape.Cut(y, DepthAt(angleDeg), NotchY);
         }
 
         /// <summary>World point on the trunk surface at a side angle (for chips / effects).</summary>
         public Vector3 SurfacePoint(float angleDeg, float y)
         {
             float a = angleDeg * Mathf.Deg2Rad;
-            int seg = Mathf.RoundToInt(angleDeg / 360f * Segments) % Segments;
-            if (seg < 0) seg += Segments;
-            float r = TrunkRadius - TrunkMesh.NotchProfile(y, NotchY, segDepth[seg]);
+            float r = SurfaceRadius(angleDeg, y);
             return transform.position + new Vector3(Mathf.Cos(a) * r, y, Mathf.Sin(a) * r);
         }
 
-        /// <summary>Fall away from the beaver: short creak, accelerating fall, small bounce.</summary>
+        /// <summary>Fired when the falling tree hits the ground (world position of the crown's impact).</summary>
+        public event Action<Vector3> Landed;
+
+        /// <summary>Fall away from the beaver: short creak, accelerating fall around the hinge, a small bounce.
+        /// Big trees fall slower; a wide crown props the trunk up a little when it lands.</summary>
         public IEnumerator FallRoutine(float fallAngleDeg, Action onGroundHit)
         {
             IsFalling = true;
             float a = fallAngleDeg * Mathf.Deg2Rad;
             var dir = new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a));
             var axis = Vector3.Cross(Vector3.up, dir).normalized;
-            float target = 90f + Mathf.Asin(Mathf.Clamp01(NotchY / Height)) * Mathf.Rad2Deg;
+            // hinge on the side the tree falls to, at the break height (the trunk tips over its own edge)
+            hinge = new GameObject("Hinge").transform;
+            hinge.SetParent(transform, false);
+            hinge.localPosition = dir * TrunkRadius * 0.8f + Vector3.up * NotchY;
+            upper.SetParent(hinge, true);
+            float rest = Mathf.Atan2(crownHalfWidth * 0.45f, Height * 0.62f) * Mathf.Rad2Deg;
+            float target = 90f + Mathf.Asin(Mathf.Clamp01(NotchY / Height)) * Mathf.Rad2Deg - (Look != null && Look.Folder != null ? rest : 0f);
+            float slow = Mathf.Sqrt(Height / 10f);
 
             // creak / wobble
-            for (float t = 0; t < 0.7f; t += Time.deltaTime)
+            float creak = 0.7f * slow;
+            for (float t = 0; t < creak; t += Time.deltaTime)
             {
-                float w = Mathf.Sin(t * 40f) * 0.8f * (1f - t / 0.7f) + t * 2.5f;
-                upper.localRotation = Rotation(axis, dir, w);
+                float w = Mathf.Sin(t * 40f) * 0.8f * (1f - t / creak) + t / slow * 2.5f;
+                hinge.localRotation = Rotation(axis, dir, w);
                 yield return null;
             }
             float start = 1.75f;
-            const float dur = 2.4f;
+            float dur = 2.4f * slow;
             for (float t = 0; t < dur; t += Time.deltaTime)
             {
                 float k = t / dur;
-                upper.localRotation = Rotation(axis, dir, Mathf.Lerp(start, target, k * k * k));
+                hinge.localRotation = Rotation(axis, dir, Mathf.Lerp(start, target, k * k * k));
                 yield return null;
             }
-            upper.localRotation = Rotation(axis, dir, target);
+            hinge.localRotation = Rotation(axis, dir, target);
             onGroundHit?.Invoke();
+            Landed?.Invoke(transform.position + dir * Height * 0.62f);
             // small bounce
             for (float t = 0; t < 0.5f; t += Time.deltaTime)
             {
                 float bounce = Mathf.Sin(t / 0.5f * Mathf.PI) * 3.5f * (1f - t / 0.5f);
-                upper.localRotation = Rotation(axis, dir, target - bounce);
+                hinge.localRotation = Rotation(axis, dir, target - bounce);
                 yield return null;
             }
-            upper.localRotation = Rotation(axis, dir, target);
+            hinge.localRotation = Rotation(axis, dir, target);
             IsFalling = false;
         }
 

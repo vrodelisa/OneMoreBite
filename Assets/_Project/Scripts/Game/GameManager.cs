@@ -36,6 +36,7 @@ namespace OneMoreBite.Game
         public GameHud Hud { get; private set; }
         public EffectViews Effects { get; private set; }
         public IceView Ice { get; private set; }
+        public MapEnvironment Env { get; private set; }
         public GiftSettings Settings { get; private set; }
         public EventDeduper Deduper { get; private set; } = new EventDeduper();
 
@@ -65,11 +66,11 @@ namespace OneMoreBite.Game
             Server = new LocalServer();
             Server.Start(LocalServer.Port);
 
-            var env = new GameObject("Environment").AddComponent<BirchEnvironment>();
-            env.Build();
-
             Tree = new GameObject("Tree").AddComponent<TreeView>();
             Tree.Build(TreeId.Birch);
+            Env = new GameObject("Environment").AddComponent<MapEnvironment>();
+            Env.Build(TreeId.Birch, Tree);
+            Tree.Landed += Env.OnTreeLanded;
             Ice = new GameObject("Ice").AddComponent<IceView>();
             Ice.Build(Tree.TrunkRadius, 3.9f);
 
@@ -89,7 +90,9 @@ namespace OneMoreBite.Game
             Beaver.cameraTransform = camGo.transform;
             Beaver.trunkRadius = Tree.TrunkRadius;
             Beaver.SurfaceRadius = (a, y) => Tree != null ? Tree.SurfaceRadius(a, y) : Beaver.trunkRadius;
-            Beaver.arenaRadius = env.arenaRadius;
+            Beaver.LedgeInfo = () => Tree != null ? (Tree.Ledge, Tree.FloorY) : (false, 0f);
+            Beaver.StumpCollider = () => Tree != null ? Tree.StumpCollider : null;
+            Beaver.arenaRadius = Env.arenaRadius;
             Beaver.BiteLanded += OnBeaverBite;
             Cam.beaver = beaverGo.transform;
 
@@ -137,10 +140,10 @@ namespace OneMoreBite.Game
             Engine = new EffectEngine(new EngineState(), Round, Settings, rng);
             Effects.Clear();
             EventPlaques.Clear();
-            Tree.Build(tree);
+            SetupTree(tree);
             Tree.UpdateDamage(Round.Data);
             Ice.Build(Tree.TrunkRadius, 3.9f);
-            Beaver.Place(new Vector3(0, 0, -1.6f), 0f);
+            Beaver.Place(new Vector3(0, 0, -(Tree.TrunkRadius + 1.3f)), 0f);
             Hud.ResetRoundUi();
             EnterPlaying(snapCamera: true);
             SaveNow();
@@ -158,7 +161,7 @@ namespace OneMoreBite.Game
             if (s.dedupe != null) foreach (var id in s.dedupe.ids) Deduper.TryAdd(id);
             Effects.Clear();
             EventPlaques.Clear();
-            Tree.Build(s.round.tree);
+            SetupTree(s.round.tree);
             Tree.UpdateDamage(Round.Data);
             Ice.Build(Tree.TrunkRadius, 3.9f);
             Ice.SetIce(Round.Data.ice, instant: true);
@@ -168,6 +171,20 @@ namespace OneMoreBite.Game
             EnterPlaying(snapCamera: false);
             Cam.SnapTo(s.cameraAngle);
             return true;
+        }
+
+        /// <summary>Builds the tree of this round and its location, and sizes the beaver's and the camera's world to it.</summary>
+        void SetupTree(TreeId id)
+        {
+            Tree.Build(id);
+            Env.Build(id, Tree);
+            Beaver.trunkRadius = Tree.TrunkRadius;
+            Beaver.arenaRadius = Env.arenaRadius;
+            Cam.trunkRadius = Tree.TrunkRadius;
+            Cam.notchY = Tree.NotchY;
+            Cam.fallDistance = Tree.Look.FallDistance;
+            Cam.fallHeight = Tree.Look.FallHeight;
+            Cam.treeHeight = Tree.Height;
         }
 
         void EnterPlaying(bool snapCamera)
@@ -396,8 +413,12 @@ namespace OneMoreBite.Game
         void OnBeaverBite(float sideAngle)
         {
             if (State != GameState.Playing || Round == null) return;
+            lastBiteHeight = Beaver.transform.position.y + 0.46f;
             ApplyDamage(1, Contributor.Beaver(), sideAngle);
+            lastBiteHeight = -1f;
         }
+
+        float lastBiteHeight = -1f;
 
         /// <summary>Damage from the main beaver's own bite (viewer effects go through the engine).</summary>
         public HitResult ApplyDamage(int amount, Contributor who, float sideAngle)
@@ -529,7 +550,7 @@ namespace OneMoreBite.Game
         void EmitChips(float sideAngle, int count)
         {
             if (chips == null) return;
-            var p = Tree.SurfacePoint(sideAngle, Tree.NotchY);
+            var p = Tree.SurfacePoint(sideAngle, lastBiteHeight > 0f ? lastBiteHeight : Tree.NotchY);
             var outward = new Vector3(p.x, 0, p.z).normalized;
             chips.transform.position = p + outward * 0.03f;
             chips.transform.rotation = Quaternion.LookRotation(outward + Vector3.up * 0.6f);

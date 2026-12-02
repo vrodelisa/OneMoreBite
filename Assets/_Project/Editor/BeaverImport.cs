@@ -22,6 +22,23 @@ namespace OneMoreBite.EditorTools
 
         void OnPreprocessModel()
         {
+            if ((assetPath.StartsWith("Assets/_Project/Resources/Trees/") || assetPath.StartsWith("Assets/_Project/Resources/Nature/")) && assetPath.EndsWith(".fbx"))
+            {
+                // Lisa's Meshy trees (Art/Source/Meshy/build_tree.py) and nature props: static meshes with baked
+                // textures and wind weights in the vertex colour alpha; our TreeLit material at runtime
+                var tr = (ModelImporter)assetImporter;
+                tr.globalScale = 1f; tr.useFileScale = true; tr.bakeAxisConversion = true;
+                tr.importCameras = false; tr.importLights = false; tr.importBlendShapes = false;
+                tr.importNormals = ModelImporterNormals.Import;
+                tr.importTangents = ModelImporterTangents.CalculateMikk;
+                tr.materialImportMode = ModelImporterMaterialImportMode.None;
+                tr.animationType = ModelImporterAnimationType.None;
+                tr.importAnimation = false;
+                tr.meshCompression = ModelImporterMeshCompression.Off;
+                tr.indexFormat = ModelImporterIndexFormat.Auto;
+                tr.isReadable = false;
+                return;
+            }
             if (assetPath.StartsWith("Assets/_Project/Resources/Glade/") && assetPath.EndsWith(".fbx"))
             {
                 // clay nature kit: vertex colours carry colour + wind weight; our Foliage material at runtime
@@ -102,6 +119,21 @@ namespace OneMoreBite.EditorTools
                 ui.npotScale = TextureImporterNPOTScale.None;
                 ui.textureCompression = TextureImporterCompression.Uncompressed;
                 ui.maxTextureSize = 2048;
+                return;
+            }
+            if (assetPath.StartsWith("Assets/_Project/Resources/Trees/") || assetPath.StartsWith("Assets/_Project/Resources/Nature/"))
+            {
+                var tt = (TextureImporter)assetImporter;
+                bool big = assetPath.Contains("crown_albedo");
+                tt.maxTextureSize = big ? 4096 : 2048;
+                tt.mipmapEnabled = true;
+                tt.anisoLevel = 4;
+                tt.textureCompression = TextureImporterCompression.CompressedHQ;
+                tt.textureType = assetPath.EndsWith("_normal.png") ? TextureImporterType.NormalMap : TextureImporterType.Default;
+                tt.sRGBTexture = !assetPath.EndsWith("_normal.png");
+                tt.wrapModeU = TextureWrapMode.Repeat;                       // bark strips wrap around the trunk
+                tt.wrapModeV = assetPath.Contains("bark_") ? TextureWrapMode.Mirror : TextureWrapMode.Clamp;
+                if (!assetPath.Contains("bark_")) tt.wrapMode = TextureWrapMode.Clamp;
                 return;
             }
             if (!assetPath.StartsWith("Assets/_Project/Resources/Beaver/") &&

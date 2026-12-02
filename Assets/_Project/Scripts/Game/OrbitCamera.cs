@@ -21,6 +21,7 @@ namespace OneMoreBite.Game
         [Header("Tree (set by GameManager)")]
         public float trunkRadius = 0.34f;
         public float notchY = 0.5f;
+        public float treeHeight = 10f;
 
         [Header("Zoom: 0 = closest, 1 = farthest")]
         public float defaultZoom = 0.55f;
@@ -130,6 +131,32 @@ namespace OneMoreBite.Game
             }
             look = Vector3.Lerp(look, DesiredLook(), 1f - Mathf.Exp(-dt * 8f));
             Apply();
+            PublishFocus();
+        }
+
+        /// <summary>Where the teeth meet the wood: in front of the beaver, at its mouth height (on the floor too).</summary>
+        Vector3 BiteSpot(Vector3 dir, float r)
+        {
+            float y = (beaver != null ? beaver.position.y : 0f) + Mathf.Max(0.46f, notchY - BeaverY);
+            return dir * Mathf.Max(0.05f, r - 0.55f) + Vector3.up * y;
+        }
+
+        static readonly int FocusId = Shader.PropertyToID("_OMB_Focus"), Focus2Id = Shader.PropertyToID("_OMB_Focus2");
+
+        /// <summary>The central tree's leaves (and the willow's cattails) make way on the line camera → beaver / bite.</summary>
+        void PublishFocus()
+        {
+            if (beaver == null || mode == Mode.Menu)
+            {
+                Shader.SetGlobalVector(FocusId, new Vector4(0, -100, 0, 0.01f));
+                Shader.SetGlobalVector(Focus2Id, new Vector4(0, -100, 0, 0));
+                return;
+            }
+            var head = beaver.position + Vector3.up * 0.5f;
+            var bp = beaver.position; bp.y = 0; float r = bp.magnitude;
+            var bite = BiteSpot(r > 1e-4f ? bp / r : Vector3.forward, r);
+            Shader.SetGlobalVector(FocusId, new Vector4(head.x, head.y, head.z, mode == Mode.Fall ? 0.01f : 1.35f));
+            Shader.SetGlobalVector(Focus2Id, new Vector4(bite.x, bite.y, bite.z, 0));
         }
 
         void ReadWheel()
@@ -154,8 +181,22 @@ namespace OneMoreBite.Game
         static float Curve(float z, float near, float mid, float far, float midAt = 0.55f) =>
             z <= midAt ? Mathf.Lerp(near, mid, z / midAt) : Mathf.Lerp(mid, far, (z - midAt) / (1f - midAt));
 
-        float Lateral(float z) => Curve(z, nearLateral, defaultLateral, farLateral, defaultZoom);
-        float Height(float z) => Curve(z, nearHeight, defaultHeight, farHeight, defaultZoom);
+        /// <summary>Sideways shift: smaller while the beaver is inside a deep notch (its walls would hide it from the side).</summary>
+        float Lateral(float z) => Curve(z, nearLateral, defaultLateral, farLateral, defaultZoom) * Mathf.Lerp(1f, 0.3f, InsideNotch01);
+        /// <summary>Camera height: raised with the beaver when it stands on the notch floor.</summary>
+        float Height(float z) => Curve(z, nearHeight, defaultHeight, farHeight, defaultZoom) + BeaverY * 0.9f;
+
+        float BeaverY => beaver != null ? Mathf.Max(0f, beaver.position.y) : 0f;
+
+        /// <summary>0 outside, 1 when the beaver stands well inside the trunk's outline (deep in the notch).</summary>
+        float InsideNotch01
+        {
+            get
+            {
+                if (beaver == null) return 0f;
+                return Mathf.Clamp01((trunkRadius + 0.35f - BeaverRadius) / 0.6f);
+            }
+        }
 
         float BeaverRadius
         {
@@ -191,13 +232,14 @@ namespace OneMoreBite.Game
                     var bp = beaver.position; bp.y = 0;
                     float r = bp.magnitude;
                     var dir = r > 1e-4f ? bp / r : Vector3.forward;
-                    var bite = dir * trunkRadius + Vector3.up * notchY;
-                    float nearTrunk = Mathf.Clamp01(1f - (r - (trunkRadius + 0.3f)) / 0.8f);
+                    var bite = BiteSpot(dir, r);
+                    float nearTrunk = Mathf.Clamp01(1f - (r - (trunkRadius + 0.3f)) / 0.8f) + InsideNotch01;
+                    nearTrunk = Mathf.Clamp01(nearTrunk);
                     var close = Vector3.Lerp(head, bite, 0.45f * nearTrunk);
                     return Vector3.Lerp(close, normal, t * t);
                 }
                 case Mode.Fall:
-                    return Vector3.Lerp(centre, new Vector3(0, 3.2f, 0) + fallDir * 3.5f, Mathf.SmoothStep(0, 1, fallBlend));
+                    return Vector3.Lerp(centre, new Vector3(0, treeHeight * 0.32f, 0) + fallDir * treeHeight * 0.35f, Mathf.SmoothStep(0, 1, fallBlend));
                 default:
                     return new Vector3(0, 2.2f, 0);
             }
