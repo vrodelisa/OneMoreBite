@@ -29,6 +29,8 @@ namespace OneMoreBite.Game
         void Awake()
         {
             gm = GetComponent<GameManager>();
+            if (GameFont == null) GameFont = Resources.Load<Font>("Fonts/LilitaOne-Regular");
+            if (GameFont == null) Debug.LogWarning("[OMB] Font Fonts/LilitaOne-Regular not found — using the default font");
             plank = MakePlank(new Color(0.56f, 0.33f, 0.17f), new Color(0.36f, 0.20f, 0.10f));
             plankLight = MakePlank(new Color(0.86f, 0.64f, 0.40f), new Color(0.58f, 0.38f, 0.20f));
             plankDark = MakePlank(new Color(0.40f, 0.23f, 0.12f), new Color(0.26f, 0.14f, 0.07f));
@@ -40,6 +42,47 @@ namespace OneMoreBite.Game
         {
             warningActive = false;
             confetti.Clear();
+            counterRoll.Reset();
+        }
+
+        // ───────────────────────── font & counter from «Снежный двор» ─────────────────────────
+
+        /// <summary>
+        /// «Снежный двор» font: Lilita One for Latin, digits and punctuation, Rounded M+ 1c Black for Cyrillic
+        /// (fallback set in the font importer), then Segoe UI / emoji / CJK system fonts for anything else in nicks.
+        /// </summary>
+        public static Font GameFont { get; private set; }
+        /// <summary>Lilita is already heavy: like the web game (font-synthesis:none) we never add fake bold.</summary>
+        static FontStyle Weight => GameFont != null ? FontStyle.Normal : FontStyle.Bold;
+
+        readonly RollingCounter counterRoll = new RollingCounter();
+        /// <summary>Number currently shown on the top counter (animated). The real value is Round.Data.progress.</summary>
+        public int ShownProgress => counterRoll.Printed;
+
+        static readonly Color CounterFill = new Color32(0xFF, 0xDF, 0xAC, 0xFF);    // .snow-count strong color
+        static readonly Color CounterOutline = new Color32(0x33, 0x25, 0x1F, 0xFF); // --outline
+        static readonly Color CounterShadow = new Color32(0x12, 0x15, 0x1C, 0xD9);  // text-shadow
+
+        static readonly System.Globalization.CultureInfo Ru = System.Globalization.CultureInfo.GetCultureInfo("ru-RU");
+        /// <summary>Same grouping as Intl.NumberFormat('ru-RU',{useGrouping:'always'}): 1 000, 12 345.</summary>
+        public static string FormatNumber(int n) => n.ToString("#,0", Ru);
+
+        /// <summary>Text with an outline and a drop shadow, like the counter in «Снежный двор».</summary>
+        void OutlinedLabel(Rect r, string text, GUIStyle st, Color fill, Color outline, Color shadow)
+        {
+            float o = Mathf.Max(1.5f, st.fontSize * 0.06f);
+            var keep = st.normal.textColor;
+            st.normal.textColor = shadow;
+            GUI.Label(new Rect(r.x, r.y + st.fontSize * 0.075f + o, r.width, r.height), text, st);
+            st.normal.textColor = outline;
+            for (int i = 0; i < 8; i++)
+            {
+                float a = i * Mathf.PI / 4f;
+                GUI.Label(new Rect(r.x + Mathf.Cos(a) * o, r.y + Mathf.Sin(a) * o, r.width, r.height), text, st);
+            }
+            st.normal.textColor = fill;
+            GUI.Label(r, text, st);
+            st.normal.textColor = keep;
         }
 
         public void ShowWarning(bool pinnedImmediately)
@@ -86,6 +129,7 @@ namespace OneMoreBite.Game
             BeaverController.UiBlocksMouse = over;
 
             float dt = Time.unscaledDeltaTime;
+            if (gm != null && gm.Round != null) counterRoll.Update(gm.Round.Data.progress, dt);
             for (int i = 0; i < confetti.Count; i++)
             {
                 var b = confetti[i];
@@ -103,12 +147,12 @@ namespace OneMoreBite.Game
         void SetupStyles()
         {
             s = Screen.height / 1080f;
-            big = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold, fontSize = Mathf.RoundToInt(64 * s), wordWrap = true };
+            big = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontStyle = Weight, fontSize = Mathf.RoundToInt(64 * s), wordWrap = true };
             big.normal.textColor = new Color(1f, 0.95f, 0.84f);
             mid = new GUIStyle(big) { fontSize = Mathf.RoundToInt(34 * s) };
             small = new GUIStyle(big) { fontSize = Mathf.RoundToInt(22 * s), fontStyle = FontStyle.Normal };
             counter = new GUIStyle(big) { fontSize = Mathf.RoundToInt(52 * s) };
-            button = new GUIStyle(GUI.skin.button) { fontSize = Mathf.RoundToInt(30 * s), fontStyle = FontStyle.Bold, wordWrap = true };
+            button = new GUIStyle(GUI.skin.button) { fontSize = Mathf.RoundToInt(30 * s), fontStyle = Weight, wordWrap = true };
             button.normal.background = plankLight; button.hover.background = MakeOnce(ref hoverTex, new Color(0.93f, 0.74f, 0.50f), new Color(0.62f, 0.42f, 0.22f));
             button.active.background = plank;
             button.normal.textColor = button.hover.textColor = new Color(0.30f, 0.16f, 0.07f);
@@ -124,6 +168,7 @@ namespace OneMoreBite.Game
         void OnGUI()
         {
             if (gm == null) return;
+            if (GameFont != null) GUI.skin.font = GameFont;
             SetupStyles();
             switch (gm.State)
             {
@@ -202,7 +247,9 @@ namespace OneMoreBite.Game
             var d = gm.Round.Data;
             var cr = C(300, 92, 62);
             Plank(cr);
-            GUI.Label(cr, d.progress.ToString("N0", System.Globalization.CultureInfo.GetCultureInfo("ru-RU")), counter);
+            // animated like «Снежный двор»; ShownProgress is advanced in Update toward the exact Round.Data.progress
+            if (!counterRoll.HasValue) counterRoll.Update(d.progress, 0f);
+            OutlinedLabel(cr, FormatNumber(counterRoll.Printed), counter, CounterFill, CounterOutline, CounterShadow);
 
             float nextY = 62 + 46 + 14;
             if (d.ice > 0)
@@ -211,7 +258,7 @@ namespace OneMoreBite.Game
                 GUI.color = new Color(0.75f, 0.9f, 1f);
                 Plank(ir, plankLight);
                 GUI.color = Color.white;
-                var iceStyle = new GUIStyle(small) { fontStyle = FontStyle.Bold, fontSize = Mathf.RoundToInt(28 * s) };
+                var iceStyle = new GUIStyle(small) { fontStyle = Weight, fontSize = Mathf.RoundToInt(28 * s) };
                 iceStyle.normal.textColor = new Color(0.1f, 0.25f, 0.45f);
                 GUI.Label(ir, Loc.Get("thaw", d.ice), iceStyle);
                 nextY += 70;
@@ -220,7 +267,7 @@ namespace OneMoreBite.Game
             DrawEventPlaques();
             if (gm.TestMode)
             {
-                var badge = new GUIStyle(small) { fontStyle = FontStyle.Bold, fontSize = Mathf.RoundToInt(24 * s) };
+                var badge = new GUIStyle(small) { fontStyle = Weight, fontSize = Mathf.RoundToInt(24 * s) };
                 badge.normal.textColor = new Color(1f, 0.85f, 0.3f);
                 var br = new Rect(20 * s, Screen.height - 70 * s, 520 * s, 50 * s);
                 GUI.color = new Color(0, 0, 0, 0.55f); GUI.DrawTexture(br, white); GUI.color = Color.white;
@@ -247,7 +294,7 @@ namespace OneMoreBite.Game
         {
             var cam = Camera.main;
             if (cam == null || gm.Effects == null) return;
-            var st = new GUIStyle(small) { fontStyle = FontStyle.Bold, fontSize = Px(20), wordWrap = false, clipping = TextClipping.Clip };
+            var st = new GUIStyle(small) { fontStyle = Weight, fontSize = Px(20), wordWrap = false, clipping = TextClipping.Clip };
             // keep nick tags out of the counter / warning area and stop them piling on top of each other
             float topLimit = (gm.Round != null && gm.Round.Data.ice > 0 ? 180f : 112f) * s;
             if (WarningPinned) topLimit += 130f * s;
@@ -287,7 +334,7 @@ namespace OneMoreBite.Game
             foreach (var p in gm.EventPlaques)
                 if (p.kind == ActionKind.Freeze) items.Add(Loc.Get("plaque_freeze") + " · @" + Ellipsize(p.nick, 22) + "  +" + GiftSettings.FreezeAmount);
             float y = 24 * s;
-            var st = new GUIStyle(small) { fontStyle = FontStyle.Bold, fontSize = Mathf.RoundToInt(22 * s), alignment = TextAnchor.MiddleLeft, wordWrap = false, clipping = TextClipping.Clip, padding = new RectOffset(Mathf.RoundToInt(16 * s), 8, 0, 0) };
+            var st = new GUIStyle(small) { fontStyle = Weight, fontSize = Mathf.RoundToInt(22 * s), alignment = TextAnchor.MiddleLeft, wordWrap = false, clipping = TextClipping.Clip, padding = new RectOffset(Mathf.RoundToInt(16 * s), 8, 0, 0) };
             foreach (var t in items)
             {
                 var r = new Rect(24 * s, y, 470 * s, 46 * s);
@@ -345,17 +392,18 @@ namespace OneMoreBite.Game
 
         void DrawTestPanel()
         {
-            float w = 470 * s;
+            float w = Mathf.Max(470 * s, Mathf.Min(420f, Screen.width * 0.42f));
             panelRect = new Rect(Screen.width - w - 12 * s, 12 * s, w, Screen.height - 24 * s);
             GUI.color = new Color(1, 1, 1, 0.96f);
             Plank(panelRect, plankDark);
             GUI.color = Color.white;
 
-            var h = new GUIStyle(small) { fontStyle = FontStyle.Bold, fontSize = Px(22), alignment = TextAnchor.MiddleLeft, wordWrap = true };
-            var t = new GUIStyle(small) { fontSize = Px(17), alignment = TextAnchor.MiddleLeft, wordWrap = true };
-            var b = new GUIStyle(button) { fontSize = Px(18), wordWrap = true, padding = new RectOffset(4, 4, 2, 2) };
-            var tf = new GUIStyle(GUI.skin.textField) { fontSize = Px(18), alignment = TextAnchor.MiddleCenter };
-            float bh = Mathf.Max(40 * s, b.fontSize * 2.4f);
+            // the Snowyard font is wider than the old default: smaller sizes, no mid-word wrapping on buttons
+            var h = new GUIStyle(small) { fontStyle = Weight, fontSize = Px(20), alignment = TextAnchor.MiddleLeft, wordWrap = true };
+            var t = new GUIStyle(small) { fontSize = Px(15), alignment = TextAnchor.MiddleLeft, wordWrap = true };
+            var b = new GUIStyle(button) { fontSize = Px(15), wordWrap = false, clipping = TextClipping.Clip, padding = new RectOffset(4, 4, 2, 2) };
+            var tf = new GUIStyle(GUI.skin.textField) { fontSize = Px(16), alignment = TextAnchor.MiddleCenter };
+            float bh = Mathf.Max(38 * s, b.fontSize * 2.2f);
 
             GUILayout.BeginArea(new Rect(panelRect.x + 12 * s, panelRect.y + 10 * s, panelRect.width - 24 * s, panelRect.height - 20 * s));
             panelScroll = GUILayout.BeginScrollView(panelScroll);
@@ -520,7 +568,7 @@ namespace OneMoreBite.Game
             var d = gm.Round.Data;
             var r = C(1000, 820, 540);
             Plank(r);
-            GUI.Label(new Rect(r.x, r.y + 30 * s, r.width, 90 * s), Loc.Get("total_bites", d.progress), big);
+            GUI.Label(new Rect(r.x, r.y + 30 * s, r.width, 90 * s), Loc.Get("total_bites", FormatNumber(d.progress)), big);
             GUI.Label(new Rect(r.x, r.y + 140 * s, r.width, 60 * s), Loc.Get("top5"), mid);
             var top = gm.Round.TopContributors(5);
             float y = r.y + 210 * s;
@@ -533,7 +581,7 @@ namespace OneMoreBite.Game
                 var right = new GUIStyle(left) { alignment = TextAnchor.MiddleRight };
                 GUI.Label(new Rect(row.x + 20 * s, row.y, 60 * s, row.height), (i + 1) + ".", left);
                 GUI.Label(new Rect(row.x + 90 * s, row.y, row.width - 260 * s, row.height), "@" + top[i].nick, left);
-                GUI.Label(new Rect(row.xMax - 160 * s, row.y, 140 * s, row.height), top[i].amount.ToString(), right);
+                GUI.Label(new Rect(row.xMax - 160 * s, row.y, 140 * s, row.height), FormatNumber(top[i].amount), right);
                 y += 72 * s;
             }
             float by = r.yMax - 130 * s;
