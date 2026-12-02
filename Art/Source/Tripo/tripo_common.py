@@ -14,6 +14,11 @@ CFG = {
                 yaw=90, length=0.70, axis="z", pivot="blade_edge", tris=5000, tex=1024, metal=True),
     "chainsaw": dict(src="Chainsaw/tripo_convert_b2186128-3b59-4fee-8ae2-21137911fb99.fbx",
                      yaw=90, length=0.85, axis="y", pivot="bar_tip", tris=9000, tex=2048, metal=True),
+    # menu: hanging title sign (4 ropes in the original, rebuilt to 2 by split_sign.py) and the button frame
+    "sign": dict(src="Sign/tripo_convert_4188c3b3-5ca5-422f-b40c-e1db896aec06.fbx",
+                 yaw=0, length=2.0, axis="x", pivot="center", tris=16000, tex=2048, metal=True),
+    "button": dict(src="Button/tripo_convert_68afdf01-766b-459e-baa2-6a642546e8b8.fbx",
+                   yaw=0, length=1.0, axis="x", pivot="center", tris=6000, tex=2048, metal=False),
 }
 
 
@@ -38,6 +43,13 @@ def place(obj, cfg, log=print):
         s = cfg["length"] / (max(vals) - min(vals))
         me.transform(mathutils.Matrix.Scale(s, 4))
         co = [v.co for v in me.vertices]
+        if cfg["pivot"] == "center":
+            mn = mathutils.Vector((min(p.x for p in co), min(p.y for p in co), min(p.z for p in co)))
+            mx = mathutils.Vector((max(p.x for p in co), max(p.y for p in co), max(p.z for p in co)))
+            me.transform(mathutils.Matrix.Translation(-(mn + mx) / 2))
+            me.update()
+            log("pivot centre", tuple(round(v, 3) for v in (mn + mx) / 2))
+            return s
         if cfg["pivot"] == "blade_edge":
             # axe: handle along +Z, blade edge facing -Y; pivot = middle of the cutting edge
             top = max(p.z for p in co); bot = min(p.z for p in co)

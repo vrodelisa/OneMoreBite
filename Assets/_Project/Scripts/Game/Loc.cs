@@ -78,6 +78,8 @@ namespace OneMoreBite.Game
             { "vol_effects",  new[] { "Эффекты", "Effects" } },
             { "language",     new[] { "Язык", "Language" } },
             { "lang_name",    new[] { "Русский", "English" } },
+            { "new_game",     new[] { "Новая игра", "New game" } },
+            { "soon",         new[] { "скоро", "coming soon" } },
             // gift test panel
             { "t_axe",        new[] { "Топор (follow)", "Axe (follow)" } },
             { "t_woodpecker", new[] { "Дятел", "Woodpecker" } },

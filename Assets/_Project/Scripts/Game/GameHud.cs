@@ -263,11 +263,14 @@ namespace OneMoreBite.Game
             if (gm == null) return;
             if (GameFont != null) GUI.skin.font = GameFont;
             SetupStyles();
+            if (menu3D == null) { menu3D = GetComponent<MainMenu3D>(); if (menu3D == null) menu3D = gameObject.AddComponent<MainMenu3D>(); }
+            if (menu3D.Ready)
+                menu3D.SetVisible((gm.State == GameState.Menu && !overlayScreen && !settingsScreen) || gm.State == GameState.TreeSelect);
             if (gm.State != GameState.Paused && gm.State != GameState.Menu && settingsScreen) { settingsScreen = false; PlayerPrefs.Save(); }
             switch (gm.State)
             {
                 case GameState.Menu: DrawMainMenu(); break;
-                case GameState.TreeSelect: DrawTreeSelect(); break;
+                case GameState.TreeSelect: if (!Draw3DMenu(false)) DrawTreeSelect(); break;
                 case GameState.Playing: DrawNickLabels(); DrawRoundHud(); break;
                 case GameState.Paused: DrawNickLabels(); DrawRoundHud(); DrawPause(); break;
                 case GameState.Falling: DrawRoundHud(); break;
@@ -309,10 +312,87 @@ namespace OneMoreBite.Game
         string copiedUrl;
         float copiedUntil;
 
+        // ───────────────────────── 3D start screen (MainMenu3D) ─────────────────────────
+
+        MainMenu3D menu3D;
+
+        /// <summary>Title on the swinging sign and the labels of the 3D buttons; returns false if the models are missing.</summary>
+        bool Draw3DMenu(bool main)
+        {
+            if (menu3D == null || !menu3D.Ready) return false;
+            menu3D.Layout(main ? MainMenu3D.MainItems(SaveSystem.HasSave) : MainMenu3D.MapItems());
+            menu3D.RefreshRects();
+            var e = Event.current;
+
+            // ONE MORE BITE on the board, turning with the swing
+            var tr = menu3D.TitleRect;
+            if (tr.width > 10f)
+            {
+                var keep = GUI.matrix;
+                GUIUtility.RotateAroundPivot(menu3D.TitleAngle, tr.center);
+                var logo = new GUIStyle(big) { fontSize = Mathf.RoundToInt(Mathf.Min(tr.height * 0.72f, tr.width * 0.115f)), wordWrap = false };
+                Title(tr, "ONE MORE BITE", logo);
+                GUI.matrix = keep;
+            }
+            if (!main)
+            {
+                var sub = new GUIStyle(mid) { fontSize = Mathf.RoundToInt(30 * s) };
+                var first = menu3D.Views.Count > 0 ? menu3D.Views[0].screen : new Rect(0, Screen.height * 0.5f, Screen.width, 0);
+                Title(new Rect(0, first.y - 78 * s, Screen.width, 50 * s), Loc.Get("choose_tree"), sub);
+            }
+
+            foreach (var v in menu3D.Views)
+            {
+                var r = v.screen;
+                if (r.width < 4f) continue;
+                bool over = v.enabled && (r.Contains(e.mousePosition) || v.id == MainMenu3D.ForcedHover);
+                v.hoverTarget = over ? 1f : 0f;
+                // label: grows smoothly on hover (up to +16 %), always inside its own plank
+                var st = new GUIStyle(button) { wordWrap = false, alignment = TextAnchor.MiddleCenter, clipping = TextClipping.Overflow };
+                st.normal.background = null; st.hover.background = null; st.active.background = null;
+                float baseSize = Mathf.Min(r.height * 0.62f, r.width * 0.075f);
+                float k = Mathf.SmoothStep(0f, 1f, v.hover);
+                st.fontSize = Mathf.RoundToInt(baseSize * (1f + 0.16f * k));
+                var col = v.enabled ? Color.Lerp(new Color(0.30f, 0.16f, 0.07f), new Color(0.48f, 0.22f, 0.05f), k) : new Color(0.42f, 0.33f, 0.25f, 0.75f);
+                MixedText.Draw(r, v.label, st, col);
+                if (over && e.type == EventType.MouseDown && e.button == 0)
+                {
+                    e.Use();
+                    Activate(v.id);
+                }
+            }
+            return true;
+        }
+
+        void Activate(string id)
+        {
+            switch (id)
+            {
+                case "continue": gm.ContinueSaved(); break;
+                case "newgame": gm.OpenTreeSelect(); break;      // choosing a map does not touch the saved round
+                case "settings": settingsScreen = true; break;
+                case "overlays": overlayScreen = true; confirmNewStream = false; break;
+                case "test_gifts": gm.EnterTestMode(); break;
+                case "back": gm.EnterMenu(); break;
+                case "quit":
+#if UNITY_EDITOR
+                    UnityEditor.EditorApplication.isPlaying = false;
+#else
+                    Application.Quit();
+#endif
+                    break;
+                default:
+                    if (id.StartsWith("map_") && int.TryParse(id.Substring(4), out int i))
+                        gm.StartNewRound((TreeId)i);                  // only now the single save is replaced
+                    break;
+            }
+        }
+
         void DrawMainMenu()
         {
             if (overlayScreen) { DrawOverlayScreen(); return; }
             if (settingsScreen) { DrawSettings(); return; }
+            if (Draw3DMenu(true)) return;
             var r = new Rect(80 * s, 60 * s, 560 * s, 900 * s);
             Plank(r);
             var logo = new GUIStyle(big) { fontSize = Mathf.RoundToInt(88 * s) };

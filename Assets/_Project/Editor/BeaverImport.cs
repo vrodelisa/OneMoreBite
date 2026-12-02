@@ -14,7 +14,7 @@ namespace OneMoreBite.EditorTools
         const string Woodpecker = "Assets/_Project/Resources/Woodpecker/Woodpecker.fbx";
 
         static bool IsCharacter(string p) => p == Beaver || p == Woodpecker;
-        static bool IsTool(string p) => p.StartsWith("Assets/_Project/Resources/Tools/") && p.EndsWith(".fbx");
+        static bool IsTool(string p) => (p.StartsWith("Assets/_Project/Resources/Tools/") || p.StartsWith("Assets/_Project/Resources/Menu/")) && p.EndsWith(".fbx");
 
         static bool Loops(string clip) =>
             clip.EndsWith("Idle") || clip.EndsWith("Walk") || clip.EndsWith("Run") ||
@@ -105,7 +105,8 @@ namespace OneMoreBite.EditorTools
             }
             if (!assetPath.StartsWith("Assets/_Project/Resources/Beaver/") &&
                 !assetPath.StartsWith("Assets/_Project/Resources/Woodpecker/") &&
-                !assetPath.StartsWith("Assets/_Project/Resources/Tools/")) return;
+                !assetPath.StartsWith("Assets/_Project/Resources/Tools/") &&
+                !assetPath.StartsWith("Assets/_Project/Resources/Menu/")) return;
             var ti = (TextureImporter)assetImporter;
             ti.maxTextureSize = 2048;
             ti.mipmapEnabled = true;
