@@ -5,9 +5,8 @@ using UnityEngine;
 namespace OneMoreBite.Game
 {
     /// <summary>
-    /// TEMPORARY prototype UI drawn with IMGUI: simple procedural wooden plaques, counter, warning,
-    /// pause, winner plaque with confetti, stats and menus. Final animated wooden UI with twigs and
-    /// leaves (and Unicode/emoji font fallback) is stage 5.
+    /// Game UI drawn with IMGUI: wooden plaques (rendered boards, 9-sliced) with living twigs and swaying
+    /// leaves on the big boards, counter, warning, pause, winner plaque with confetti, stats and menus.
     /// </summary>
     public class GameHud : MonoBehaviour
     {
@@ -37,6 +36,97 @@ namespace OneMoreBite.Game
             plankDark = MakePlank(new Color(0.40f, 0.23f, 0.12f), new Color(0.26f, 0.14f, 0.07f));
             circle = MakeCircle();
             white = Texture2D.whiteTexture;
+            LoadWoodArt();
+        }
+
+        // ───────────────────────── wooden plaques with twigs (Art/Source/UI/build_plaques.py) ─────────────────────────
+
+        Texture2D boardMain, boardLight, boardDark, twigTex, leafTex;
+
+        void LoadWoodArt()
+        {
+            boardMain = Resources.Load<Texture2D>("UI/board_main");
+            boardLight = Resources.Load<Texture2D>("UI/board_light");
+            boardDark = Resources.Load<Texture2D>("UI/board_dark");
+            twigTex = Resources.Load<Texture2D>("UI/twig");
+            leafTex = Resources.Load<Texture2D>("UI/leaf");
+            if (boardMain == null) { Debug.LogWarning("[OMB] UI/board_main missing — procedural planks"); return; }
+            // buttons use IMGUI's own 9-slice (border in texture pixels): give them board copies of button size
+            // buttons: light boards drawn by us (IMGUI's own border slicing cannot scale the hand-cut corners)
+            MixedText.ButtonBackground = (r, st, hover, pressed) =>
+            {
+                var keep = GUI.color;
+                bool disabled = st == buttonDisabled;
+                GUI.color = disabled ? new Color(0.8f, 0.78f, 0.74f, 0.85f) : hover ? new Color(1.12f, 1.08f, 1.02f, 1f) : Color.white;
+                var rr = pressed ? new Rect(r.x + 1.5f, r.y + 2f, r.width - 3f, r.height - 3f) : r;
+                NineSlice(rr, pressed ? boardMain : boardLight, 96f, Mathf.Clamp(rr.height * 0.38f, 8f, 34f * s));
+                GUI.color = keep;
+            };
+        }
+
+        /// <summary>Board stretched by 9 parts so the hand-cut corners and the dark rim keep their shape at any size.</summary>
+        static void NineSlice(Rect r, Texture2D t, float srcBorder, float dstBorder)
+        {
+            float bu = srcBorder / t.width, bv = srcBorder / t.height;
+            float bx = Mathf.Min(dstBorder, r.width * 0.5f), by = Mathf.Min(dstBorder, r.height * 0.5f);
+            float[] xs = { r.xMin, r.xMin + bx, r.xMax - bx, r.xMax };
+            float[] ys = { r.yMin, r.yMin + by, r.yMax - by, r.yMax };
+            float[] us = { 0f, bu, 1f - bu, 1f };
+            float[] vs = { 1f, 1f - bv, bv, 0f };   // texture v grows upwards, GUI y downwards
+            for (int iy = 0; iy < 3; iy++)
+                for (int ix = 0; ix < 3; ix++)
+                {
+                    var dst = Rect.MinMaxRect(xs[ix], ys[iy], xs[ix + 1], ys[iy + 1]);
+                    if (dst.width <= 0.5f || dst.height <= 0.5f) continue;
+                    var uv = Rect.MinMaxRect(us[ix], vs[iy + 1], us[ix + 1], vs[iy]);
+                    GUI.DrawTextureWithTexCoords(dst, t, uv);
+                }
+        }
+
+        /// <summary>A twig with swaying leaves growing out of a board corner (corner: 0 = top-right, 1 = bottom-left,
+        /// 2 = top-left, 3 = bottom-right). The twig base sits on the board, the leaves move gently.</summary>
+        void Twig(Rect board, int corner, float size, float phase)
+        {
+            if (twigTex == null || leafTex == null) return;
+            float t = Time.unscaledTime;
+            float tw = size, th = size * twigTex.height / twigTex.width;
+            Vector2 anchor; float angle;
+            switch (corner)
+            {
+                case 0: anchor = new Vector2(board.xMax - size * 0.55f, board.yMin + size * 0.06f); angle = 14f; break;
+                case 1: anchor = new Vector2(board.xMin + size * 0.55f, board.yMax - size * 0.06f); angle = 194f; break;
+                case 2: anchor = new Vector2(board.xMin + size * 0.10f, board.yMin + size * 0.12f); angle = -148f; break;
+                default: anchor = new Vector2(board.xMax - size * 0.10f, board.yMax - size * 0.12f); angle = 30f; break;
+            }
+            angle += Mathf.Sin(t * 0.9f + phase) * 2.5f;            // the whole twig breathes a little
+            var keep = GUI.matrix;
+            // the twig sprite's base is at (0.056, 0.80) of the image: put that on the anchor
+            var twRect = new Rect(anchor.x - tw * 0.056f, anchor.y - th * 0.80f, tw, th);
+            GUIUtility.RotateAroundPivot(angle, anchor);
+            GUI.DrawTexture(twRect, twigTex);
+            GUI.matrix = keep;
+            // leaves at the main tip and the side shoot (stem points turned with the twig), each swaying on its stem
+            Vector2 Turn(Vector2 p)
+            {
+                float a = angle * Mathf.Deg2Rad, c = Mathf.Cos(a), sn = Mathf.Sin(a);
+                var d = p - anchor;
+                return anchor + new Vector2(d.x * c - d.y * sn, d.x * sn + d.y * c);
+            }
+            var tip = Turn(new Vector2(twRect.x + tw * 0.917f, twRect.y + th * 0.15f));
+            var shoot = Turn(new Vector2(twRect.x + tw * 0.597f, twRect.y + th * 0.075f));
+            DrawLeaf(tip, size * 0.78f, angle + 48f + Mathf.Sin(t * 1.7f + phase) * 9f);
+            DrawLeaf(tip, size * 0.68f, angle + 118f + Mathf.Sin(t * 1.4f + phase + 1.3f) * 8f);
+            DrawLeaf(shoot, size * 0.7f, angle - 8f + Mathf.Sin(t * 1.9f + phase + 2.1f) * 10f);
+        }
+
+        void DrawLeaf(Vector2 stem, float h, float angle)
+        {
+            float w = h * leafTex.width / leafTex.height;
+            var keep = GUI.matrix;
+            GUIUtility.RotateAroundPivot(angle, stem);
+            // leaf image: stem (base) at (0.5, 0.875)
+            GUI.DrawTexture(new Rect(stem.x - w * 0.5f, stem.y - h * 0.875f, w, h), leafTex);
+            GUI.matrix = keep;
         }
 
         public void ResetRoundUi()
@@ -154,7 +244,8 @@ namespace OneMoreBite.Game
             small = new GUIStyle(big) { fontSize = Mathf.RoundToInt(22 * s), fontStyle = FontStyle.Normal };
             counter = new GUIStyle(big) { fontSize = Mathf.RoundToInt(52 * s) };
             button = new GUIStyle(GUI.skin.button) { fontSize = Mathf.RoundToInt(30 * s), fontStyle = Weight, wordWrap = true };
-            button.normal.background = plankLight; button.hover.background = MakeOnce(ref hoverTex, new Color(0.93f, 0.74f, 0.50f), new Color(0.62f, 0.42f, 0.22f));
+            button.normal.background = plankLight;
+            button.hover.background = MakeOnce(ref hoverTex, new Color(0.93f, 0.74f, 0.50f), new Color(0.62f, 0.42f, 0.22f));
             button.active.background = plank;
             button.normal.textColor = button.hover.textColor = new Color(0.30f, 0.16f, 0.07f);
             button.active.textColor = new Color(1f, 0.95f, 0.84f);
@@ -190,7 +281,22 @@ namespace OneMoreBite.Game
 
         Rect C(float w, float h, float cy) => new Rect((Screen.width - w * s) / 2f, cy * s - h * s / 2f, w * s, h * s);
 
-        void Plank(Rect r, Texture2D tex = null) => GUI.DrawTexture(r, tex ?? plank, ScaleMode.StretchToFill);
+        void Plank(Rect r, Texture2D tex = null)
+        {
+            if (boardMain == null) { GUI.DrawTexture(r, tex ?? plank, ScaleMode.StretchToFill); return; }
+            var board = tex == plankLight ? boardLight : tex == plankDark ? boardDark : boardMain;
+            float srcBorder = board == boardMain ? 110f : 96f;
+            float dst = Mathf.Clamp(Mathf.Min(r.height, r.width) * 0.32f, 10f * s, 64f * s);
+            NineSlice(r, board, srcBorder, dst);
+            // living twigs on the big boards (menus, notices, winner) — like the concept
+            if (board == boardMain && r.height >= 120f * s && r.width >= 240f * s)
+            {
+                float tsz = Mathf.Clamp(r.height * 0.5f, 140f * s, 210f * s);
+                float ph = (r.width * 0.013f) % 6.28f;
+                Twig(r, 0, tsz, ph);
+                Twig(r, 1, tsz * 0.85f, ph + 2f);
+            }
+        }
 
         bool overlayScreen;
         bool confirmNewStream;

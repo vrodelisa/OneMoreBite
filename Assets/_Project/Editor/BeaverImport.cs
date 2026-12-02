@@ -74,6 +74,21 @@ namespace OneMoreBite.EditorTools
 
         void OnPreprocessTexture()
         {
+            if (assetPath.StartsWith("Assets/_Project/Resources/UI/"))
+            {
+                // wooden boards, twig, leaf: crisp UI images with real transparency
+                var ui = (TextureImporter)assetImporter;
+                ui.textureType = TextureImporterType.Default;
+                ui.sRGBTexture = true;
+                ui.alphaSource = TextureImporterAlphaSource.FromInput;
+                ui.alphaIsTransparency = true;
+                ui.mipmapEnabled = false;
+                ui.wrapMode = TextureWrapMode.Clamp;
+                ui.npotScale = TextureImporterNPOTScale.None;
+                ui.textureCompression = TextureImporterCompression.Uncompressed;
+                ui.maxTextureSize = 2048;
+                return;
+            }
             if (!assetPath.StartsWith("Assets/_Project/Resources/Beaver/") &&
                 !assetPath.StartsWith("Assets/_Project/Resources/Woodpecker/") &&
                 !assetPath.StartsWith("Assets/_Project/Resources/Tools/")) return;

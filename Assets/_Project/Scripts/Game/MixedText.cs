@@ -156,9 +156,20 @@ namespace OneMoreBite.Game
 
         public static void Label(Rect r, string text, GUIStyle st) => Draw(r, text, st);
 
+        /// <summary>Optional custom button face (rect, style, hovered, pressed) — the wooden boards of GameHud.</summary>
+        public static System.Action<Rect, GUIStyle, bool, bool> ButtonBackground;
+
         public static bool Button(Rect r, string text, GUIStyle st)
         {
-            bool clicked = GUI.Button(r, GUIContent.none, st);
+            bool clicked;
+            if (ButtonBackground != null)
+            {
+                bool hover = r.Contains(Event.current.mousePosition);
+                if (Event.current.type == EventType.Repaint)
+                    ButtonBackground(r, st, hover, hover && GUIUtility.hotControl != 0);
+                clicked = GUI.Button(r, GUIContent.none, GUIStyle.none);
+            }
+            else clicked = GUI.Button(r, GUIContent.none, st);
             var col = r.Contains(Event.current.mousePosition) ? st.hover.textColor : st.normal.textColor;
             Draw(r, text, st, col);
             return clicked;
