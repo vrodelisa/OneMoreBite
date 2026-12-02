@@ -1,5 +1,5 @@
 # Lightens Lisa's Tripo models for the game without replacing them.
-#   blender --background --factory-startup --python Art/Source/Tripo/optimize_tripo.py -- <beaver|woodpecker>
+#   blender --background --factory-startup --python Art/Source/Tripo/optimize_tripo.py -- <beaver|woodpecker|axe|chainsaw>
 # Steps: import the original FBX -> face -Y (Blender front), stand on z=0, scale to game height ->
 # collapse-decimate a copy to the target triangle count -> new UV unwrap -> bake base colour and a
 # normal map (fine fur strokes / feather edges) from the 1.9M-triangle original onto the light mesh ->
@@ -10,13 +10,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 WHICH = ARGS[0] if ARGS else "beaver"
 
-CFG = {
-    # source fbx, yaw that turns its face to -Y, target height (m), triangle budget, texture size
-    "beaver": dict(src="Beaver/tripo_convert_b9209d40-d3fa-4a1d-b164-cde1e3dc67b5.fbx",
-                   yaw=-90, height=0.80, tris=22000, tex=2048),
-    "woodpecker": dict(src="Woodpecker/tripo_convert_6005121b-1414-4def-9e42-ce942e8e84fe.fbx",
-                       yaw=90, height=0.36, tris=9000, tex=2048),
-}[WHICH]
+sys.path.insert(0, HERE)
+from tripo_common import CFG as ALL_CFG, place
+CFG = ALL_CFG[WHICH]
 OUT_DIR = os.path.join(HERE, WHICH.capitalize())
 
 
@@ -31,18 +27,7 @@ high.name = WHICH + "_high"
 
 # --- orient, scale and place ------------------------------------------------------------------
 me = high.data
-rot = mathutils.Matrix.Rotation(math.radians(CFG["yaw"]), 4, "Z")
-me.transform(rot @ high.matrix_world)
-high.matrix_world = mathutils.Matrix.Identity(4)
-zs = [v.co.z for v in me.vertices]
-zmin, zmax = min(zs), max(zs)
-s = CFG["height"] / (zmax - zmin)
-# centre horizontally on the feet (lowest 4% of the model), so the tail does not shift the pivot
-low_pts = [v.co for v in me.vertices if v.co.z < zmin + 0.04 * (zmax - zmin)]
-cx = sum(p.x for p in low_pts) / len(low_pts)
-cy = sum(p.y for p in low_pts) / len(low_pts)
-me.transform(mathutils.Matrix.Scale(s, 4) @ mathutils.Matrix.Translation((-cx, -cy, -zmin)))
-me.update()
+s = place(high, CFG, log)
 log("scale", round(s, 4), "high tris", sum(len(p.vertices) - 2 for p in me.polygons))
 
 # --- light copy ------------------------------------------------------------------------------
@@ -113,7 +98,23 @@ def bake(kind, name, colorspace):
     log("baked", name)
     return node
 
+# metal parts (axe blade, saw bar) have no diffuse colour in a metallic material: bake the colour with the
+# metallic input switched off, and the metallic mask on its own (emission bake of the original metallic map)
+bsdf_h = next(n for n in hmat.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
+met_link = bsdf_h.inputs["Metallic"].links[0] if bsdf_h.inputs["Metallic"].links else None
+met_src = met_link.from_socket if met_link else None
+if met_link: hmat.node_tree.links.remove(met_link)
+bsdf_h.inputs["Metallic"].default_value = 0.0
 col = bake("DIFFUSE", WHICH + "_basecolor", "sRGB")
+if met_src is not None and CFG.get("metal"):
+    out = next(n for n in hmat.node_tree.nodes if n.type == "OUTPUT_MATERIAL")
+    old = out.inputs["Surface"].links[0].from_socket
+    emi = hmat.node_tree.nodes.new("ShaderNodeEmission")
+    hmat.node_tree.links.new(met_src, emi.inputs["Color"])
+    hmat.node_tree.links.new(emi.outputs["Emission"], out.inputs["Surface"])
+    met = bake("EMIT", WHICH + "_metallic", "Non-Color")
+    nt.links.new(met.outputs["Color"], bsdf.inputs["Metallic"])
+    hmat.node_tree.links.new(old, out.inputs["Surface"])
 nt.links.new(col.outputs["Color"], bsdf.inputs["Base Color"])
 nrm = bake("NORMAL", WHICH + "_normal", "Non-Color")
 nmap = nt.nodes.new("ShaderNodeNormalMap")

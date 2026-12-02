@@ -14,6 +14,7 @@ namespace OneMoreBite.EditorTools
         const string Woodpecker = "Assets/_Project/Resources/Woodpecker/Woodpecker.fbx";
 
         static bool IsCharacter(string p) => p == Beaver || p == Woodpecker;
+        static bool IsTool(string p) => p.StartsWith("Assets/_Project/Resources/Tools/") && p.EndsWith(".fbx");
 
         static bool Loops(string clip) =>
             clip.EndsWith("Idle") || clip.EndsWith("Walk") || clip.EndsWith("Run") ||
@@ -21,6 +22,19 @@ namespace OneMoreBite.EditorTools
 
         void OnPreprocessModel()
         {
+            if (IsTool(assetPath))
+            {
+                // axe / chainsaw: static meshes, our material at runtime
+                var ti = (ModelImporter)assetImporter;
+                ti.globalScale = 1f; ti.useFileScale = true; ti.bakeAxisConversion = true;
+                ti.importCameras = false; ti.importLights = false; ti.importBlendShapes = false;
+                ti.importNormals = ModelImporterNormals.Import;
+                ti.importTangents = ModelImporterTangents.CalculateMikk;
+                ti.materialImportMode = ModelImporterMaterialImportMode.ImportViaMaterialDescription;
+                ti.animationType = ModelImporterAnimationType.None;
+                ti.importAnimation = false;
+                return;
+            }
             if (!IsCharacter(assetPath)) return;
             var mi = (ModelImporter)assetImporter;
             mi.globalScale = 1f;
@@ -61,7 +75,8 @@ namespace OneMoreBite.EditorTools
         void OnPreprocessTexture()
         {
             if (!assetPath.StartsWith("Assets/_Project/Resources/Beaver/") &&
-                !assetPath.StartsWith("Assets/_Project/Resources/Woodpecker/")) return;
+                !assetPath.StartsWith("Assets/_Project/Resources/Woodpecker/") &&
+                !assetPath.StartsWith("Assets/_Project/Resources/Tools/")) return;
             var ti = (TextureImporter)assetImporter;
             ti.maxTextureSize = 2048;
             ti.mipmapEnabled = true;
@@ -70,6 +85,12 @@ namespace OneMoreBite.EditorTools
             if (assetPath.EndsWith("_normal.png"))
             {
                 ti.textureType = TextureImporterType.NormalMap;
+            }
+            else if (assetPath.EndsWith("_metallic.png"))
+            {
+                ti.textureType = TextureImporterType.Default;
+                ti.sRGBTexture = false;              // a mask, not a colour
+                ti.alphaSource = TextureImporterAlphaSource.None;
             }
             else
             {

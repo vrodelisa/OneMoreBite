@@ -115,6 +115,22 @@ tuft = make_tuft()
 for o in (lids, tuft):
     o.data.materials.clear(); o.data.materials.append(mat)
 
+# ───────────────────────── limbs (measured) ─────────────────────────
+def _limbs(x):
+    return [  # name, head, tail, parent
+        ("upperArm", (x * 0.190, -0.160, 0.470), (x * 0.215, -0.170, 0.355), "chest"),
+        ("foreArm", (x * 0.215, -0.170, 0.355), (x * 0.125, -0.285, 0.325), "upperArm"),
+        ("hand", (x * 0.125, -0.285, 0.325), (x * 0.070, -0.315, 0.290), "foreArm"),
+        ("thigh", (x * 0.170, -0.090, 0.210), (x * 0.160, -0.110, 0.060), "hips"),
+        ("foot", (x * 0.160, -0.110, 0.045), (x * 0.155, -0.240, 0.012), "thigh"),
+    ]
+LIMBS = {s: [(f"{n}.{s}", h, t, (f"{p}.{s}" if p not in ("chest", "hips") else p)) for n, h, t, p in _limbs(x)]
+         for s, x in (("L", 1), ("R", -1))}
+# capsule radii around each limb bone: full weight inside r_in, fading to none at r_out — so a limb moves its own
+# clay and only a narrow seam where it is sculpted onto the body, never the belly behind it
+LIMB_R = {"upperArm": (0.040, 0.062), "foreArm": (0.036, 0.056), "hand": (0.030, 0.046),
+          "thigh": (0.055, 0.090), "foot": (0.030, 0.050)}
+
 # ───────────────────────── armature ─────────────────────────
 arm = bpy.data.armatures.new("BeaverRig")
 rig = bpy.data.objects.new("BeaverRig", arm); scene.collection.objects.link(rig)
@@ -139,18 +155,19 @@ for s, x in (("L", 1), ("R", -1)):
     bone(f"ear.{s}", (x * 0.135, -0.12, 0.70), (x * 0.16, -0.125, 0.765), "head")
     e = EYE[s]
     bone(f"lid.{s}", (e.x, e.y + 0.004, (topL if s == "L" else topR)), (e.x, e.y - 0.006, e.z - 0.04), "head", deform=False)
-    bone(f"upperArm.{s}", (x * 0.175, -0.20, 0.45), (x * 0.17, -0.27, 0.355), "chest")
-    bone(f"foreArm.{s}", (x * 0.17, -0.27, 0.355), (x * 0.115, -0.30, 0.31), f"upperArm.{s}")
-    bone(f"hand.{s}", (x * 0.115, -0.30, 0.31), (x * 0.08, -0.315, 0.275), f"foreArm.{s}")
-    bone(f"thigh.{s}", (x * 0.15, -0.10, 0.20), (x * 0.155, -0.12, 0.055), "hips")
-    bone(f"foot.{s}", (x * 0.155, -0.11, 0.035), (x * 0.155, -0.24, 0.012), f"thigh.{s}")
+    # arm/leg joints measured on orthographic front/side views with a 2 cm grid: the arm hangs down the side
+    # of the body to the elbow, the forearm lies across the belly to the dark hands
+    for name, head, tail, parent in LIMBS[s]:
+        bone(name, head, tail, parent)
 bone("tail.1", (0, 0.06, 0.07), (0, 0.20, 0.06), "hips")
 bone("tail.2", (0, 0.20, 0.06), (0, 0.37, 0.055), "tail.1")
 bone("tail.3", (0, 0.37, 0.055), (0, 0.55, 0.06), "tail.2")
 bpy.ops.object.mode_set(mode="OBJECT")
 
 # ───────────────────────── skinning ─────────────────────────
-# heat weights need a clean closed surface → solve on a voxel proxy, then copy to the real mesh
+# 1) torso / head / tail / ears / jaw: heat weights on a clean voxel proxy (limb bones switched off for this)
+limb_bones = [n for s_ in "LR" for n, *_ in LIMBS[s_]]
+for n in limb_bones: arm.bones[n].use_deform = False
 proxy = body.copy(); proxy.data = body.data.copy(); proxy.name = "proxy"
 scene.collection.objects.link(proxy)
 rm = proxy.modifiers.new("vox", "REMESH"); rm.mode = "VOXEL"; rm.voxel_size = 0.007
@@ -158,7 +175,6 @@ select_only([proxy], proxy); bpy.ops.object.modifier_apply(modifier=rm.name)
 select_only([proxy, rig], rig)
 bpy.ops.object.parent_set(type="ARMATURE_AUTO")
 log("proxy groups", len(proxy.vertex_groups), "verts", len(proxy.data.vertices))
-
 for g in proxy.vertex_groups: body.vertex_groups.new(name=g.name)
 dt = body.modifiers.new("wt", "DATA_TRANSFER")
 dt.object = proxy; dt.use_vert_data = True; dt.data_types_verts = {"VGROUP_WEIGHTS"}
@@ -170,7 +186,97 @@ bpy.ops.object.vertex_group_smooth(group_select_mode="ALL", factor=0.5, repeat=2
 bpy.ops.object.vertex_group_normalize_all(lock_active=False)
 bpy.ops.object.mode_set(mode="OBJECT")
 bpy.data.objects.remove(proxy, do_unlink=True)
+for n in limb_bones: arm.bones[n].use_deform = True
 
+# 2) limbs: capsule weights around the measured bones; the dark hands / feet move rigidly with their bone
+def seg_dist(p, a, b):
+    a = Vector(a); b = Vector(b); ab = b - a
+    t = max(0.0, min(1.0, (p - a).dot(ab) / ab.length_squared))
+    return (p - (a + ab * t)).length
+
+def vert_colours(obj):
+    me = obj.data; uvl = me.uv_layers[0].data; out = [None] * len(me.vertices)
+    for poly in me.polygons:
+        for li, vi in zip(poly.loop_indices, poly.vertices):
+            if out[vi] is None:
+                u, v = uvl[li].uv
+                out[vi] = base_px[min(W - 1, max(0, int(v * W))), min(W - 1, max(0, int(u * W)))][:3]
+    return out
+
+cols = vert_colours(body)
+groups = {g.name: g for g in body.vertex_groups}
+for n in limb_bones:
+    if n not in groups: groups[n] = body.vertex_groups.new(name=n)
+moved = 0
+for v in body.data.vertices:
+    side = "L" if v.co.x > 0 else "R"
+    p = v.co
+    c = cols[v.index]
+    dark = (0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]) < 0.16
+    ws = {}
+    for n, h, t, _ in LIMBS[side]:
+        r_in, r_out = LIMB_R[n.split(".")[0]]
+        d = seg_dist(p, h, t)
+        k = 1.0 - max(0.0, min(1.0, (d - r_in) / (r_out - r_in)))
+        k = k * k * (3 - 2 * k)
+        if k > 0: ws[n] = k
+    # dark paws: all on the hand / foot bone (no smeared fingers)
+    if dark and p.z > 0.24 and p.z < 0.36 and abs(p.x) < 0.16 and p.y < -0.25: ws = {f"hand.{side}": 1.0}
+    if dark and p.z < 0.05 and p.y < -0.02: ws = {f"foot.{side}": 1.0}
+    if not ws: continue
+    total = min(1.0, max(ws.values()))
+    ssum = sum(ws.values())
+    keep = 1.0 - total
+    for g in v.groups:
+        gname = body.vertex_groups[g.group].name
+        if gname not in limb_bones: g.weight *= keep
+    for n, k in ws.items(): groups[n].add([v.index], total * k / ssum, "REPLACE")
+    moved += 1
+select_only([body], body)
+bpy.ops.object.vertex_group_normalize_all(lock_active=False)
+log("limb-weighted verts", moved)
+
+# 3) the belly right behind the hands was baked with the hands' dark colour (it was hidden by them in the
+#    original). Now the paws lift off the belly, so repaint that hidden patch in the surrounding fur colour.
+hand_g = {groups["hand.L"].index, groups["hand.R"].index, groups["foreArm.L"].index, groups["foreArm.R"].index}
+def limb_w(v): return sum(g.weight for g in v.groups if g.group in hand_g)
+me = body.data
+hidden = set()
+for v in me.vertices:
+    c = cols[v.index]; p = v.co
+    lum = 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]
+    near_hand = (Vector((abs(p.x), p.y, p.z)) - Vector((0.088, -0.298, 0.302))).length < 0.08
+    if lum < 0.24 and near_hand and limb_w(v) < 0.5: hidden.add(v.index)
+if hidden:
+    ring = [v.index for v in me.vertices
+            if v.index not in hidden and limb_w(v) < 0.2 and abs(v.co.x) < 0.2 and 0.18 < v.co.z < 0.42 and v.co.y < -0.15
+            and (0.3 * cols[v.index][0] + 0.59 * cols[v.index][1] + 0.11 * cols[v.index][2]) >= 0.26]
+    fur = np.median(np.array([cols[i] for i in ring]), axis=0)
+    uvl = me.uv_layers[0].data
+    mask = np.zeros((W, W), dtype=bool)
+    for poly in me.polygons:
+        if not any(vi in hidden for vi in poly.vertices): continue
+        uv = np.array([uvl[li].uv[:] for li in poly.loop_indices]) * W
+        x0, y0 = np.floor(uv.min(0)).astype(int) - 2; x1, y1 = np.ceil(uv.max(0)).astype(int) + 2
+        xs, ys = np.meshgrid(np.arange(max(0, x0), min(W, x1)), np.arange(max(0, y0), min(W, y1)))
+        pts = np.stack([xs.ravel() + 0.5, ys.ravel() + 0.5], 1)
+        inside = np.zeros(len(pts), dtype=bool)
+        for i in range(1, len(uv) - 1):                 # fan triangles, 2 px tolerance
+            a, b, c = uv[0], uv[i], uv[i + 1]
+            def edge(p0, p1): return (p1[0] - p0[0]) * (pts[:, 1] - p0[1]) - (p1[1] - p0[1]) * (pts[:, 0] - p0[0])
+            e0, e1, e2 = edge(a, b), edge(b, c), edge(c, a)
+            area = abs(edge(a, b)[0] if False else (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]))
+            tol = 2.0 * max(1e-6, max(np.linalg.norm(b - a), np.linalg.norm(c - b), np.linalg.norm(a - c)))
+            inside |= ((e0 >= -tol) & (e1 >= -tol) & (e2 >= -tol)) | ((e0 <= tol) & (e1 <= tol) & (e2 <= tol))
+        mask[ys.ravel()[inside], xs.ravel()[inside]] = True
+    # keep the clay variation: fur colour × the patch's own relative brightness, softly
+    lum = base_px[..., :3].mean(-1)
+    shade = np.clip(lum / max(1e-4, lum[mask].mean()), 0.85, 1.15)
+    for ch in range(3): base_px[..., ch][mask] = (fur[ch] * shade[mask])
+    px2 = base_px.reshape(-1, 4).copy()
+    px2[:, 3] = px.reshape(-1, 4)[:, 3]
+    alb.pixels[:] = px2.ravel(); alb.save()
+    log("repainted hidden belly patch: verts", len(hidden), "pixels", int(mask.sum()), "fur", np.round(fur, 3))
 
 def rigid(obj, group_by_vertex):
     for v in obj.data.vertices:
@@ -290,10 +396,11 @@ def jump(t):
     pb["spine"].rotation_euler = R(9 * crouch - 6 * air)
     pb["head"].rotation_euler = R(-8 * air + 6 * crouch)
     for side, sx in (("L", 1), ("R", -1)):
-        pb[f"thigh.{side}"].rotation_euler = R(-30 * crouch - 22 * air)
-        pb[f"foot.{side}"].rotation_euler = R(25 * crouch + 30 * air)
-        pb[f"upperArm.{side}"].rotation_euler = R(-50 * air + 10 * crouch, 0, sx * -22 * air)
-        pb[f"foreArm.{side}"].rotation_euler = R(-18 * air)
+        pb[f"thigh.{side}"].rotation_euler = R(-22 * crouch - 16 * air)
+        pb[f"foot.{side}"].rotation_euler = R(20 * crouch + 28 * air)
+        pb[f"upperArm.{side}"].rotation_euler = R(-22 * air + 6 * crouch, 0, sx * -10 * air)
+        pb[f"foreArm.{side}"].rotation_euler = R(-22 * air)
+        pb[f"hand.{side}"].rotation_euler = R(-10 * air)
         pb[f"ear.{side}"].rotation_euler = R(22 * air)
     pb["tail.1"].rotation_euler = R(16 * air - 8 * crouch)
     pb["tail.2"].rotation_euler = R(10 * air)

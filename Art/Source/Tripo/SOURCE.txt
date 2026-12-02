@@ -12,3 +12,10 @@ Woodpecker/  tripo_convert_6005121b-... — дятел. ~1,89 млн треуг�
 
 Игровые (облегчённые) версии: Beaver/beaver_light.blend, Woodpecker/woodpecker_light.blend
 и запечённые текстуры *_basecolor.png / *_normal.png рядом с ними.
+
+Добавлено позже (02.12.2026, второй набор архивов):
+Axe/         tripo_convert_1d6d80c7-... — топор. ~1,96 млн треугольников, текстуры 4096² (basecolor, normal,
+             roughness, metallic, rm). Архив целый (все файлы проверены по CRC).
+Chainsaw/    tripo_convert_b2186128-... — бензопила. ~1,99 млн треугольников, текстуры 4096². Архив целый.
+Игровые версии: Axe/axe_light.blend, Chainsaw/chainsaw_light.blend (+ запечённые *_basecolor / _normal /
+_roughness / _metallic.png); в игру их выводит export_tool.py → Assets/_Project/Resources/Tools/.

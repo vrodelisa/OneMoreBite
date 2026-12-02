@@ -36,6 +36,9 @@ namespace OneMoreBite.Game
         /// <summary>Diagnostics: highest point of the last jump and number of jumps.</summary>
         public float LastJumpPeak { get; private set; }
         public int JumpCount { get; private set; }
+        bool jumpRequested;
+        /// <summary>Same jump as pressing Space (used by scripted checks / recordings).</summary>
+        public void RequestJump() => jumpRequested = true;
         /// <summary>Fired at the chomp moment of each bite, with the side angle (deg) of the trunk being bitten.</summary>
         public event Action<float> BiteLanded;
 
@@ -112,6 +115,7 @@ namespace OneMoreBite.Game
                 }
             }
 
+            if (jumpRequested) { jump = true; jumpRequested = false; }
             // jump (Space): only from the ground and not in the middle of a bite
             if (jump && Grounded && !IsBiting)
             {

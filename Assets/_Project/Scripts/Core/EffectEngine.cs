@@ -72,11 +72,11 @@ namespace OneMoreBite.Core
     public class EffectEngine
     {
         // timings (seconds since start)
-        public const float AxeHitAt = 0.7f, AxeEnd = 1.3f;
+        public const float AxeHitAt = 0.7f, AxeEnd = 1.9f;     // the axe stays stuck in the trunk ~0.8 s, then drops out
         /// <summary>Woodpecker: flies in + lands (arrive), pecks 3×/s for the set seconds, takes off + flies away (leave).
         /// The visible place stays occupied for the whole flight, so nothing else lands on it.</summary>
         public const float WoodpeckerArrive = 1.7f, WoodpeckerLeave = 1.5f;
-        public const float ChainsawArrive = 0.5f, ChainsawLeave = 0.4f;
+        public const float ChainsawArrive = 0.7f, ChainsawLeave = 0.6f;
         public const float HelperWalk = 1.2f, HelperFirstBite = 0.5f, HelperLeave = 0.9f;
 
         public const float VisibleHalfArc = 62f;   // degrees either side of the camera that count as "in view"
@@ -84,6 +84,8 @@ namespace OneMoreBite.Core
         public const float BeaverClearance = 26f;  // keep effects off the main beaver
         /// <summary>The woodpecker sits at the beaver's head height: it needs a wider gap so the beaver never hides it.</summary>
         public const float WoodpeckerBeaverClearance = 42f;
+        /// <summary>The chainsaw is long (0.85 m) and sticks out of the trunk towards the camera side: keep it clear too.</summary>
+        public const float ChainsawBeaverClearance = 48f;
         public const float HelperSeparation = 19f;     // candidate spots are 20° apart → 16 spots, enough for 15 helpers
 
         public EngineState State { get; private set; }
@@ -255,7 +257,8 @@ namespace OneMoreBite.Core
 
         // ─────────────────────────── visible places ───────────────────────────
 
-        static readonly float[] AxeOffsets = { 30f, -30f, 55f, -55f, 80f, -80f };
+        // left or right of the bite, far enough that the beaver's head never hides the axe
+        static readonly float[] AxeOffsets = { 48f, -48f, 66f, -66f, 84f, -84f };
         static readonly float[] ToolOffsets = { 0f, -25f, 25f, -50f, 50f, -12f, 12f };
 
         public bool TryFindSpatialAngle(ActionKind kind, EngineContext ctx, out float angle)
@@ -268,7 +271,8 @@ namespace OneMoreBite.Core
             {
                 float a = Normalize(baseAngle + off);
                 if (Math.Abs(DeltaAngle(a, ctx.cameraAngleDeg)) > VisibleHalfArc) continue;          // must be in view
-                float clearance = kind == ActionKind.Woodpecker ? WoodpeckerBeaverClearance : BeaverClearance;
+                float clearance = kind == ActionKind.Woodpecker ? WoodpeckerBeaverClearance
+                                : kind == ActionKind.Chainsaw ? ChainsawBeaverClearance : BeaverClearance;
                 if (Math.Abs(DeltaAngle(a, ctx.beaverAngleDeg)) < clearance) continue;                // not on / behind the beaver
                 bool free = true;
                 foreach (var e in State.active)

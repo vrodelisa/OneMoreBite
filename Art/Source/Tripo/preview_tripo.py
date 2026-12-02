@@ -6,26 +6,26 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ARGS = sys.argv[sys.argv.index("--") + 1:]
 WHICH, OUT = ARGS[0], ARGS[1]
 os.makedirs(OUT, exist_ok=True)
-SRC = {"beaver": ("Beaver/tripo_convert_b9209d40-d3fa-4a1d-b164-cde1e3dc67b5.fbx", -90),
-       "woodpecker": ("Woodpecker/tripo_convert_6005121b-1414-4def-9e42-ce942e8e84fe.fbx", 90)}[WHICH]
+sys.path.insert(0, HERE)
+from tripo_common import CFG as ALL_CFG, place
+CFG = ALL_CFG[WHICH]
 
 bpy.ops.wm.open_mainfile(filepath=os.path.join(HERE, WHICH.capitalize(), WHICH + "_light.blend"))
 sc = bpy.context.scene
 low = bpy.data.objects[WHICH]
-H = low.dimensions.z
+TOOL = "height" not in CFG
+bb = [mathutils.Vector(c) for c in low.bound_box]
+BMIN = mathutils.Vector(map(min, *[(v.x, v.y, v.z) for v in bb])); BMAX = mathutils.Vector(map(max, *[(v.x, v.y, v.z) for v in bb]))
+# characters stand on their feet at the origin; tools are framed around their bounding box centre
+OFFSET = -(BMIN + BMAX) / 2 + mathutils.Vector((0, 0, (BMAX.z - BMIN.z) / 2)) if TOOL else mathutils.Vector()
+H = max(low.dimensions) if TOOL else low.dimensions.z
 tris_low = sum(len(p.vertices) - 2 for p in low.data.polygons)
 
 # original, oriented and scaled the same way, placed to the left
-bpy.ops.import_scene.fbx(filepath=os.path.join(HERE, SRC[0]))
+bpy.ops.import_scene.fbx(filepath=os.path.join(HERE, CFG["src"]))
 high = [o for o in sc.objects if o.type == "MESH" and o != low][0]
 me = high.data
-me.transform(mathutils.Matrix.Rotation(math.radians(SRC[1]), 4, "Z") @ high.matrix_world)
-high.matrix_world = mathutils.Matrix.Identity(4)
-zs = [v.co.z for v in me.vertices]; zmin, zmax = min(zs), max(zs)
-s = H / (zmax - zmin)
-lowp = [v.co for v in me.vertices if v.co.z < zmin + 0.04 * (zmax - zmin)]
-cx = sum(p.x for p in lowp) / len(lowp); cy = sum(p.y for p in lowp) / len(lowp)
-me.transform(mathutils.Matrix.Scale(s, 4) @ mathutils.Matrix.Translation((-cx, -cy, -zmin)))
+place(high, CFG)
 tris_high = sum(len(p.vertices) - 2 for p in me.polygons)
 for p in me.polygons: p.use_smooth = True
 # a truncated original normal map (woodpecker) would show as blotches: render that original without it
@@ -62,8 +62,8 @@ def shoot(tag, yaw, pitch=8, zoom=1.0, focus_z=0.5, gap=None, solo=None):
     # place the pair side by side relative to the camera direction
     d = mathutils.Vector((math.sin(math.radians(yaw)), -math.cos(math.radians(yaw)), 0))
     side = mathutils.Vector((math.cos(math.radians(yaw)), math.sin(math.radians(yaw)), 0))
-    high.location = -side * gap / 2; low.location = side * gap / 2
-    target = mathutils.Vector((0, 0, H * focus_z))
+    high.location = -side * gap / 2 + OFFSET; low.location = side * gap / 2 + OFFSET
+    target = mathutils.Vector((0, 0, H * focus_z)) if not TOOL else mathutils.Vector((0, 0, (BMAX.z - BMIN.z) * focus_z))
     dist = (max(gap * 1.15, H * 0.6) + H * 0.9) * 2.4 / zoom
     cam.location = target + d * dist * math.cos(math.radians(pitch)) + mathutils.Vector((0, 0, dist * math.sin(math.radians(pitch))))
     cam.rotation_euler = (target - cam.location).to_track_quat("-Z", "Y").to_euler()
@@ -76,7 +76,8 @@ shoot("threequarter", 40)
 shoot("side", 90)
 shoot("back", 180)
 shoot("threequarter_back", 220)
-fz, fyaw, fzoom = (0.78, 25, 1.9) if WHICH == "beaver" else (0.72, -35, 1.5)
+fz, fyaw, fzoom = {"beaver": (0.78, 25, 1.9), "woodpecker": (0.72, -35, 1.5),
+                   "axe": (0.85, 60, 2.4), "chainsaw": (0.5, 120, 1.8)}[WHICH]
 for who in ("original", "light"):
     shoot("face_" + who, fyaw, pitch=4, zoom=fzoom, focus_z=fz, solo=who)
 print("TRIS", tris_high, tris_low, "HEIGHT", round(H, 3), flush=True)

@@ -6,8 +6,8 @@ namespace OneMoreBite.Game
 {
     /// <summary>
     /// Draws every running viewer effect from <see cref="EngineState.active"/>.
-    /// Woodpecker and helper beavers are Lisa's rigged models; axe, chainsaw, rain and reconstruct are still
-    /// TEMPORARY primitive visuals.
+    /// Woodpecker, helper beavers, axe and chainsaw are Lisa's models; rain and reconstruct are still
+    /// TEMPORARY particle visuals.
     /// Visuals are a pure function of the saved effect state + its time, so "Продолжить" restores them.
     /// Also publishes nick labels: each effect shows the nick of the viewer who sent THAT event.
     /// </summary>
@@ -117,36 +117,92 @@ namespace OneMoreBite.Game
         protected static float Ease(float x) { x = Mathf.Clamp01(x); return x * x * (3f - 2f * x); }
     }
 
+    /// <summary>Lisa's axe / chainsaw model (Resources/Tools), facing +Z with the pivot at the blade edge / bar tip.</summary>
+    static class ToolModel
+    {
+        public static Transform Create(string name, Transform parent)
+        {
+            var root = new GameObject(name).transform;
+            root.SetParent(parent, false);
+            var prefab = Resources.Load<GameObject>("Tools/" + name);
+            if (prefab == null) { Debug.LogError("[OMB] Resources/Tools/" + name + ".fbx missing"); return root; }
+            var model = Object.Instantiate(prefab, root, false).transform;
+            model.name = "Model";
+            var mat = CharacterMaterials.Get("Tools", name.ToLowerInvariant(), Color.white);
+            Bounds b = new Bounds(); bool first = true;
+            foreach (var r in model.GetComponentsInChildren<Renderer>(true))
+            {
+                var mats = r.sharedMaterials;
+                for (int i = 0; i < mats.Length; i++) mats[i] = mat;
+                r.sharedMaterials = mats;
+                r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
+                var mf = r.GetComponent<MeshFilter>();
+                if (mf != null)
+                {
+                    var mb = mf.sharedMesh.bounds;
+                    var c = root.InverseTransformPoint(r.transform.TransformPoint(mb.center));
+                    if (first) { b = new Bounds(c, Vector3.zero); first = false; } else b.Encapsulate(c);
+                }
+            }
+            // the blade / bar must point to +Z (everything else lies behind the pivot); turn it once if not
+            if (b.center.z > 0f) model.localRotation = Quaternion.Euler(0, 180f, 0) * model.localRotation;
+            return root;
+        }
+    }
+
+    /// <summary>
+    /// Axe: thrown from the left or the right of where the beaver chews (the engine picks the side, in view and
+    /// away from other tools), tumbles end over end, bites into the trunk at notch height exactly at the damage
+    /// moment, quivers in the wood, then drops out and fades.
+    /// </summary>
     class AxeVisual : EffectVisual
     {
         Transform axe;
+        float sideSign = 1f;
         protected override void Build(ActiveEffect e, TreeView tree)
         {
-            axe = new GameObject("Axe").transform; axe.SetParent(root.transform, false);
-            // handle along local +Z (pointing away from the trunk), head at the trunk end
-            var handle = ProtoMaterials.Prim(PrimitiveType.Cylinder, axe, new Vector3(0, 0, 0.38f), new Vector3(0.05f, 0.34f, 0.05f), new Color(0.55f, 0.36f, 0.18f), "Handle");
-            handle.transform.localRotation = Quaternion.Euler(90, 0, 0);
-            ProtoMaterials.Prim(PrimitiveType.Cube, axe, new Vector3(0, 0.07f, 0.03f), new Vector3(0.05f, 0.24f, 0.16f), new Color(0.62f, 0.64f, 0.68f), "Head");
-            ProtoMaterials.Prim(PrimitiveType.Cube, axe, new Vector3(0, 0.07f, -0.06f), new Vector3(0.02f, 0.26f, 0.03f), new Color(0.85f, 0.87f, 0.9f), "Edge");
+            axe = ToolModel.Create("Axe", root.transform);
+            var beaver = GameManager.Instance != null ? GameManager.Instance.Beaver : null;
+            if (beaver != null) sideSign = EffectEngine.DeltaAngle(beaver.AngleDeg, e.angle) >= 0f ? 1f : -1f;
         }
 
         public override void Sync(ActiveEffect e, TreeView tree)
         {
             var dir = Dir(e.angle);
-            var tan = Tangent(e.angle);
-            var impact = tree.SurfacePoint(e.angle, tree.NotchY + 0.05f) + dir * 0.02f;
-            float sideSign = EffectEngine.DeltaAngle(e.angle, GameManager.Instance.Beaver.AngleDeg) > 0 ? -1f : 1f;
-            var start = impact + dir * 2.0f + tan * 1.4f * sideSign + Vector3.up * 1.3f;
-            float k = Mathf.Clamp01(e.t / EffectEngine.AxeHitAt);
-            // flies in on an arc, spinning, then sticks in the trunk and fades
-            var pos = Vector3.Lerp(start, impact, k * k) + Vector3.up * Mathf.Sin(k * Mathf.PI) * 0.5f;
-            float spin = (1f - k) * 720f;
+            var tan = Tangent(e.angle) * sideSign;            // the side away from the beaver
+            var impact = tree.SurfacePoint(e.angle, tree.NotchY + 0.03f) - dir * 0.065f;   // blade sinks 6.5 cm
+            // stuck pose: blade into the trunk, handle sticking out sideways and a little outwards / down
+            var stuck = Quaternion.LookRotation(-dir, -tan) * Quaternion.Euler(-18f, 0f, 8f);   // local -Y (handle) = tan
+            var start = impact + dir * 2.2f + tan * 1.5f + Vector3.up * 1.2f;
+            float hit = EffectEngine.AxeHitAt;
+            Vector3 pos; Quaternion rot; float scale = 1f;
+            if (e.t < hit)
+            {
+                float k = Mathf.Clamp01(e.t / hit);
+                pos = Vector3.Lerp(start, impact, k) + Vector3.up * Mathf.Sin(k * Mathf.PI) * 0.45f;
+                float spin = (1f - k) * 720f;                 // two turns end over end, the last one into the wood
+                rot = stuck * Quaternion.Euler(spin, 0f, 0f);
+                scale = Mathf.Clamp01(e.t / 0.12f);
+            }
+            else
+            {
+                float since = e.t - hit;
+                float quiver = Mathf.Sin(since * 55f) * Mathf.Exp(-since * 7f) * 7f;  // twang of the handle
+                pos = impact;
+                rot = stuck * Quaternion.Euler(0f, quiver, 0f);
+                float fadeStart = EffectEngine.AxeEnd - 0.35f;
+                if (e.t > fadeStart)
+                {
+                    float f = Mathf.Clamp01((e.t - fadeStart) / 0.35f);
+                    pos += dir * 0.12f * f - Vector3.up * 0.25f * f * f;   // pulls out and drops
+                    scale = 1f - f;
+                }
+            }
             axe.position = pos;
-            axe.rotation = Quaternion.LookRotation(dir, Vector3.up) * Quaternion.Euler(spin, 0, 0);
-            float fade = e.t > 1.0f ? 1f - (e.t - 1.0f) / (EffectEngine.AxeEnd - 1.0f) : 1f;
-            axe.localScale = Vector3.one * Mathf.Max(0.01f, fade);
-            LabelPos = pos + Vector3.up * 0.45f;
-            LabelAlpha = Mathf.Clamp01(fade);
+            axe.rotation = rot;
+            axe.localScale = Vector3.one * Mathf.Max(0.01f, scale);
+            LabelPos = impact + dir * 0.35f + Vector3.up * 0.5f;
+            LabelAlpha = scale;
         }
     }
 
@@ -250,34 +306,97 @@ namespace OneMoreBite.Game
         }
     }
 
+    /// <summary>
+    /// Chainsaw: flies in level with the notch, bar first, and cuts for the set time (30 bites / s): the bar sinks
+    /// deeper into the cut, the saw rocks like a sawing stroke and shakes, sawdust sprays from the bar and the
+    /// engine puffs smoke. Then it pulls out and flies off.
+    /// </summary>
     class ChainsawVisual : EffectVisual
     {
+        static Material dustMat, smokeMat;
         Transform saw;
+        ParticleSystem dust, smoke;
+        float sideSign = 1f;
+
         protected override void Build(ActiveEffect e, TreeView tree)
         {
-            saw = new GameObject("Chainsaw").transform; saw.SetParent(root.transform, false);
-            ProtoMaterials.Prim(PrimitiveType.Cube, saw, new Vector3(0, 0, 0.32f), new Vector3(0.18f, 0.2f, 0.32f), new Color(0.95f, 0.45f, 0.08f), "Engine");
-            ProtoMaterials.Prim(PrimitiveType.Cylinder, saw, new Vector3(0, 0.15f, 0.36f), new Vector3(0.04f, 0.09f, 0.04f), new Color(0.15f, 0.15f, 0.15f), "Handle").transform.localRotation = Quaternion.Euler(0, 0, 90);
-            ProtoMaterials.Prim(PrimitiveType.Cube, saw, new Vector3(0, 0, -0.05f), new Vector3(0.03f, 0.09f, 0.48f), new Color(0.7f, 0.72f, 0.75f), "Bar");
-            ProtoMaterials.Prim(PrimitiveType.Cube, saw, new Vector3(0, 0, -0.05f), new Vector3(0.035f, 0.105f, 0.46f), new Color(0.25f, 0.25f, 0.27f), "Chain");
+            saw = ToolModel.Create("Chainsaw", root.transform);
+            var beaver = GameManager.Instance != null ? GameManager.Instance.Beaver : null;
+            if (beaver != null) sideSign = EffectEngine.DeltaAngle(beaver.AngleDeg, e.angle) >= 0f ? 1f : -1f;
+            dust = MakeParticles("Sawdust", new Color(0.96f, 0.86f, 0.62f, 1f), 0.012f, 0.03f, 1.6f, 3.2f, 0.7f, 1.1f, 0.15f);
+            smoke = MakeParticles("Smoke", new Color(0.62f, 0.62f, 0.66f, 0.35f), 0.07f, 0.16f, 0.15f, 0.4f, 1.1f, -0.05f, 0.9f);
+            var sol = smoke.sizeOverLifetime; sol.enabled = true;
+            sol.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 0.5f, 1f, 1.8f));
+            var col = smoke.colorOverLifetime; col.enabled = true;
+            var g = new Gradient();
+            g.SetKeys(new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+                      new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(1f, 0.15f), new GradientAlphaKey(0f, 1f) });
+            col.color = g;
+        }
+
+        ParticleSystem MakeParticles(string name, Color c, float s0, float s1, float v0, float v1, float life, float gravity, float softness)
+        {
+            var go = new GameObject(name); go.transform.SetParent(root.transform, false);
+            var ps = go.AddComponent<ParticleSystem>();
+            ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            var main = ps.main;
+            main.loop = true; main.playOnAwake = false;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(life * 0.6f, life);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(v0, v1);
+            main.startSize = new ParticleSystem.MinMaxCurve(s0, s1);
+            main.startColor = c;
+            main.gravityModifier = gravity;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.maxParticles = 600;
+            var em = ps.emission; em.rateOverTime = 0;
+            var sh = ps.shape; sh.shapeType = ParticleSystemShapeType.Cone; sh.angle = 28f; sh.radius = 0.02f;
+            var r = go.GetComponent<ParticleSystemRenderer>();
+            r.sharedMaterial = softness < 0.5 ? (dustMat ??= ProtoMaterials.SoftParticle(softness))
+                                              : (smokeMat ??= ProtoMaterials.SoftParticle(softness));
+            ps.Play();
+            return ps;
         }
 
         public override void Sync(ActiveEffect e, TreeView tree)
         {
             var dir = Dir(e.angle);
-            var cut = tree.SurfacePoint(e.angle, tree.NotchY) + dir * 0.12f;
+            var tan = Tangent(e.angle) * sideSign;
             int n = EffectEngine.Ticks(e.duration);
-            float workEnd = EffectEngine.ChainsawArrive + n;
-            float arrive = Ease(e.t / EffectEngine.ChainsawArrive);
-            float leave = Ease((e.t - workEnd) / EffectEngine.ChainsawLeave);
-            var away = cut + dir * 1.4f + Vector3.up * 0.6f;
-            var pos = Vector3.Lerp(Vector3.Lerp(away, cut, arrive), away, leave);
-            bool working = e.t > EffectEngine.ChainsawArrive && e.t < workEnd;
-            if (working) pos += new Vector3(Random.Range(-1f, 1f), Random.Range(-1f, 1f), Random.Range(-1f, 1f)) * 0.008f;
+            float arrive = EffectEngine.ChainsawArrive;
+            float workEnd = arrive + n;
+            bool working = e.t > arrive && e.t < workEnd;
+            float work01 = Mathf.Clamp01((e.t - arrive) / Mathf.Max(0.1f, n));
+            // the bar tip goes into the notch and deeper as the cut grows
+            var surface = tree.SurfacePoint(e.angle, tree.NotchY);
+            float depth = Mathf.Lerp(0.06f, 0.2f, work01);
+            var cut = surface - dir * depth;
+            var away = cut + dir * 1.6f + tan * 0.9f + Vector3.up * 0.7f;
+            float a = Ease(e.t / arrive);
+            float l = Ease((e.t - workEnd) / EffectEngine.ChainsawLeave);
+            var pos = Vector3.Lerp(Vector3.Lerp(away, cut, a), away - tan * 0.4f + Vector3.up * 0.3f, l);
+            // bar level and into the trunk, engine outside, slightly turned so the red body faces the side
+            var rot = Quaternion.LookRotation(-dir, Vector3.up) * Quaternion.Euler(0f, 12f * sideSign, 0f);
+            if (working)
+            {
+                float stroke = Mathf.Sin(e.t * Mathf.PI * 2f * 1.6f) * 5f;                     // sawing rock
+                var jitter = new Vector3(Mathf.PerlinNoise(e.t * 40f, 0f) - 0.5f, Mathf.PerlinNoise(0f, e.t * 40f) - 0.5f, 0f) * 0.012f;
+                rot = rot * Quaternion.Euler(stroke, 0f, Mathf.Sin(e.t * 70f) * 0.8f);
+                pos += rot * jitter;
+            }
             saw.position = pos;
-            saw.rotation = Quaternion.LookRotation(dir, Vector3.up) * Quaternion.Euler(working ? Mathf.Sin(e.t * 9f) * 6f : 0f, 0, 0);
-            LabelPos = pos + Vector3.up * 0.45f + dir * 0.3f;
-            LabelAlpha = 1f - leave;
+            saw.rotation = rot;
+            saw.localScale = Vector3.one * Mathf.Max(0.01f, Mathf.Clamp01(e.t / 0.12f) * (1f - l));
+
+            // sawdust out of the cut, smoke from the engine (behind the pivot)
+            dust.transform.position = surface + dir * 0.02f;
+            dust.transform.rotation = Quaternion.LookRotation((dir + tan * 0.6f - Vector3.up * 0.15f).normalized, Vector3.up);
+            var dem = dust.emission; dem.rateOverTime = working ? 140f : 0f;
+            smoke.transform.position = saw.position + saw.rotation * new Vector3(0f, 0.12f, -0.72f);
+            smoke.transform.rotation = Quaternion.LookRotation(Vector3.up + dir * 0.3f, dir);
+            var sem = smoke.emission; sem.rateOverTime = (working || (e.t > 0.2f && l < 0.5f)) ? 9f : 0f;
+
+            LabelPos = pos + Vector3.up * 0.45f + dir * 0.4f;
+            LabelAlpha = 1f - l;
         }
     }
 

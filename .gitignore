@@ -65,3 +65,6 @@ desktop.ini
 # Blender auto-backups
 *.blend1
 *.blend2
+
+# Python caches from the Blender build scripts
+__pycache__/

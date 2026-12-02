@@ -67,6 +67,19 @@ namespace OneMoreBite.Game
             return m;
         }
 
+        static Shader softParticleShader;
+        /// <summary>Round soft particle material (smoke: soft edge; sawdust: crisper edge). White colour, the
+        /// particles' own colour tints it.</summary>
+        public static Material SoftParticle(float softness)
+        {
+            if (softParticleShader == null) softParticleShader = Resources.Load<Shader>("Shaders/OMB_SoftParticle");
+            if (softParticleShader == null) softParticleShader = Shader.Find("OneMoreBite/SoftParticle");
+            var m = new Material(softParticleShader) { name = "SoftParticle" };
+            m.SetColor("_BaseColor", Color.white);
+            m.SetFloat("_Softness", softness);
+            return m;
+        }
+
         /// <summary>Create a primitive without collider, with a solid proto material.</summary>
         public static GameObject Prim(PrimitiveType type, Transform parent, Vector3 localPos, Vector3 localScale, Color color, string name = null)
         {

@@ -1,7 +1,8 @@
 // One More Bite — lit shader for the textured clay characters (Lisa's Tripo beaver and woodpecker).
 // Same soft wrapped lighting and rim as OMB_SimpleLit, plus: base colour texture (alpha = smoothness,
 // baked from the original roughness), tangent-space normal map (fine clay strokes), soft specular
-// highlight (glossy eyes, nose, teeth) and a tint (_BaseColor; helpers are a darker shade).
+// highlight (glossy eyes, nose, teeth), metal (axe blade, saw bar: environment reflection tinted by the base
+// colour, from the original metallic map) and a tint (_BaseColor; helpers are a darker shade).
 // Lives in Resources so it is always included in builds.
 Shader "OneMoreBite/CharacterLit"
 {
@@ -9,6 +10,7 @@ Shader "OneMoreBite/CharacterLit"
     {
         _BaseMap ("Base (A = smoothness)", 2D) = "white" {}
         _NormalMap ("Normal", 2D) = "bump" {}
+        _MetalMap ("Metallic (R)", 2D) = "black" {}
         _BaseColor ("Tint", Color) = (1,1,1,1)
         _NormalStrength ("Normal Strength", Range(0,2)) = 1
         _Wrap ("Light Wrap", Range(0,1)) = 0.3
@@ -47,6 +49,7 @@ Shader "OneMoreBite/CharacterLit"
 
             TEXTURE2D(_BaseMap);   SAMPLER(sampler_BaseMap);
             TEXTURE2D(_NormalMap); SAMPLER(sampler_NormalMap);
+            TEXTURE2D(_MetalMap);  SAMPLER(sampler_MetalMap);
 
             struct Attributes
             {
@@ -84,6 +87,7 @@ Shader "OneMoreBite/CharacterLit"
                 half4 tex = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv);
                 half3 albedo = tex.rgb * _BaseColor.rgb;
                 half smooth = tex.a;
+                half metal = SAMPLE_TEXTURE2D(_MetalMap, sampler_MetalMap, i.uv).r;
 
                 half3 nTS = UnpackNormalScale(SAMPLE_TEXTURE2D(_NormalMap, sampler_NormalMap, i.uv), _NormalStrength);
                 float3 bitangent = i.tangentWS.w * cross(i.normalWS, i.tangentWS.xyz);
@@ -99,7 +103,8 @@ Shader "OneMoreBite/CharacterLit"
                 half3 h = normalize(mainLight.direction + viewDir);
                 half power = exp2(3.0 + smooth * 7.0);
                 half spec = pow(saturate(dot(n, h)), power) * smooth * smooth * _SpecStrength;
-                half3 specular = mainLight.color * spec * atten;
+                half3 specColor = lerp(half3(1, 1, 1), max(albedo, half3(0.25, 0.25, 0.25)) * 2.0, metal);
+                half3 specular = mainLight.color * spec * atten * specColor * (1.0 + 2.0 * metal);
                 half3 ambient = SampleSH(n);
                 #if defined(_ADDITIONAL_LIGHTS)
                 uint count = GetAdditionalLightsCount();
@@ -110,7 +115,10 @@ Shader "OneMoreBite/CharacterLit"
                 }
                 #endif
                 half rim = pow(1.0 - saturate(dot(n, viewDir)), 3.0) * _RimStrength;
-                half3 col = albedo * (lit + ambient) + specular + rim * (ambient + mainLight.color * 0.3);
+                // metal: less diffuse, the sky/ground reflected in it (soft, it is still clay-like)
+                half3 refl = GlossyEnvironmentReflection(reflect(-viewDir, n), 1.0 - smooth, 1.0);
+                half3 metalLook = refl * lerp(half3(0.6, 0.6, 0.6), albedo + 0.3, 0.5) * metal;
+                half3 col = albedo * (lit + ambient) * (1.0 - 0.6 * metal) + metalLook + specular + rim * (ambient + mainLight.color * 0.3);
                 col = MixFog(col, i.fog);
                 return half4(col, 1);
             }
