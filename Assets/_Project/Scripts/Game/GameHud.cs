@@ -642,7 +642,7 @@ namespace OneMoreBite.Game
             string name = beaver ? Loc.Get("beaver") : "@" + d.winner.nick;
             // avatar (neutral icon until avatars are loaded in stage 3/6)
             var av = new Rect(r.x + 90 * s, r.y + 130 * s, 150 * s, 150 * s);
-            GUI.color = beaver ? BeaverView.Fur : new Color(0.75f, 0.85f, 0.95f);
+            GUI.color = beaver ? BeaverRig.Fur : new Color(0.75f, 0.85f, 0.95f);
             GUI.DrawTexture(av, circle);
             GUI.color = Color.white;
             MixedText.Label(av, beaver ? Loc.Get("beaver").Substring(0, 1) : "?", big);

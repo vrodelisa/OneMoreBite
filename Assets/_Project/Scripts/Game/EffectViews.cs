@@ -218,14 +218,15 @@ namespace OneMoreBite.Game
 
     class HelperVisual : EffectVisual
     {
-        BeaverView view;
+        BeaverRig view;
         Transform tf;
-        public static readonly Color HelperFur = new Color(0.40f, 0.27f, 0.17f); // darker, close to the main beaver's tail
+        public static readonly Color HelperFur = BeaverRig.HelperFur; // darker, close to the main beaver's tail
 
         protected override void Build(ActiveEffect e, TreeView tree)
         {
             tf = root.transform;
-            view = root.AddComponent<BeaverView>();
+            view = root.AddComponent<BeaverRig>();
+            view.FullSpeed = 1.6f;
             view.Build(0.68f, HelperFur, tuft: true);
         }
 

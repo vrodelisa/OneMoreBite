@@ -39,7 +39,7 @@ namespace OneMoreBite.Game
         /// <summary>Fired at the chomp moment of each bite, with the side angle (deg) of the trunk being bitten.</summary>
         public event Action<float> BiteLanded;
 
-        BeaverView view;
+        BeaverRig view;
         Vector3 velocity;
         float biteT = -1f;
         bool chompDone, pendingBite;
@@ -65,7 +65,7 @@ namespace OneMoreBite.Game
 
         public bool IsBiting => biteT >= 0f;
 
-        void Awake() { view = GetComponent<BeaverView>(); }
+        void Awake() { view = GetComponent<BeaverRig>(); }
 
         public void Place(Vector3 pos, float yaw)
         {

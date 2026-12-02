@@ -58,3 +58,7 @@ desktop.ini
 
 # Claude local settings
 .claude/settings.local.json
+
+# Blender auto-backups
+*.blend1
+*.blend2

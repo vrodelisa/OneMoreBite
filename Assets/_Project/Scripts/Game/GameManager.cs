@@ -82,7 +82,7 @@ namespace OneMoreBite.Game
             if (Cam == null) Cam = camGo.AddComponent<OrbitCamera>();
 
             var beaverGo = new GameObject("Beaver");
-            beaverGo.AddComponent<BeaverView>().Build();
+            beaverGo.AddComponent<BeaverRig>().Build();
             Beaver = beaverGo.AddComponent<BeaverController>();
             Beaver.cameraTransform = camGo.transform;
             Beaver.trunkRadius = Tree.TrunkRadius;
