@@ -591,7 +591,7 @@ namespace OneMoreBite.Game
             {
                 var sp = TreeCatalog.Get((TreeId)i);
                 string name = (i + 1) + ". " + (Loc.Current == Lang.RU ? sp.NameRu : sp.NameEn);
-                bool available = sp.Id == TreeId.Birch; // other locations are built in stage 5
+                bool available = true; // all seven locations are built (stage 6)
                 var br = new Rect(r.x + 80 * s, y, r.width - 160 * s, 74 * s);
                 if (available)
                 {

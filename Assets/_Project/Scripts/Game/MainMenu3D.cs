@@ -399,7 +399,7 @@ namespace OneMoreBite.Game
             for (int i = 0; i < Core.TreeCatalog.Count; i++)
             {
                 var sp = Core.TreeCatalog.Get((Core.TreeId)i);
-                bool ready = sp.Id == Core.TreeId.Birch;          // the other six locations are being built
+                bool ready = true;                                 // all seven locations are built (stage 6)
                 string name = (i + 1) + ". " + (Loc.Current == Lang.RU ? sp.NameRu : sp.NameEn);
                 list.Add(new Item
                 {
