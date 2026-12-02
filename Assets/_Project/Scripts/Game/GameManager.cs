@@ -60,6 +60,7 @@ namespace OneMoreBite.Game
             Instance = this;
             Application.targetFrameRate = 60;
             Settings = GiftSettingsStore.Load();
+            SoundSettings.Apply();
             StatsStore.Load();
             Server = new LocalServer();
             Server.Start(LocalServer.Port);
@@ -296,11 +297,11 @@ namespace OneMoreBite.Game
         {
             switch (r)
             {
-                case ReceiveResult.Accepted: return "принято";
-                case ReceiveResult.Duplicate: return "ПОВТОР отклонён";
-                case ReceiveResult.NoActiveRound: return "нет раунда, аннулировано";
-                case ReceiveResult.Paused: return "пауза, аннулировано";
-                default: return "не тот режим";
+                case ReceiveResult.Accepted: return Loc.Get("r_accepted");
+                case ReceiveResult.Duplicate: return Loc.Get("r_duplicate");
+                case ReceiveResult.NoActiveRound: return Loc.Get("r_noround");
+                case ReceiveResult.Paused: return Loc.Get("r_paused");
+                default: return Loc.Get("r_mode");
             }
         }
 

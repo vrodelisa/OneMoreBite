@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using OneMoreBite.Core;
 using UnityEngine;
 
@@ -69,14 +69,15 @@ namespace OneMoreBite.Game
         {
             float bu = srcBorder / t.width, bv = srcBorder / t.height;
             float bx = Mathf.Min(dstBorder, r.width * 0.5f), by = Mathf.Min(dstBorder, r.height * 0.5f);
-            float[] xs = { r.xMin, r.xMin + bx, r.xMax - bx, r.xMax };
-            float[] ys = { r.yMin, r.yMin + by, r.yMax - by, r.yMax };
+            float[] xs = { Mathf.Round(r.xMin), Mathf.Round(r.xMin + bx), Mathf.Round(r.xMax - bx), Mathf.Round(r.xMax) };
+            float[] ys = { Mathf.Round(r.yMin), Mathf.Round(r.yMin + by), Mathf.Round(r.yMax - by), Mathf.Round(r.yMax) };
             float[] us = { 0f, bu, 1f - bu, 1f };
             float[] vs = { 1f, 1f - bv, bv, 0f };   // texture v grows upwards, GUI y downwards
             for (int iy = 0; iy < 3; iy++)
                 for (int ix = 0; ix < 3; ix++)
                 {
-                    var dst = Rect.MinMaxRect(xs[ix], ys[iy], xs[ix + 1], ys[iy + 1]);
+                    // 1 px overlap between neighbouring parts: no hairline gaps where the slices meet
+                    var dst = Rect.MinMaxRect(xs[ix] - (ix > 0 ? 1f : 0f), ys[iy] - (iy > 0 ? 1f : 0f), xs[ix + 1], ys[iy + 1]);
                     if (dst.width <= 0.5f || dst.height <= 0.5f) continue;
                     var uv = Rect.MinMaxRect(us[ix], vs[iy + 1], us[ix + 1], vs[iy]);
                     GUI.DrawTextureWithTexCoords(dst, t, uv);
@@ -262,6 +263,7 @@ namespace OneMoreBite.Game
             if (gm == null) return;
             if (GameFont != null) GUI.skin.font = GameFont;
             SetupStyles();
+            if (gm.State != GameState.Paused && gm.State != GameState.Menu && settingsScreen) { settingsScreen = false; PlayerPrefs.Save(); }
             switch (gm.State)
             {
                 case GameState.Menu: DrawMainMenu(); break;
@@ -278,6 +280,10 @@ namespace OneMoreBite.Game
             note.normal.textColor = new Color(1, 1, 1, 0.55f);
             MixedText.Label(new Rect(0, 0, Screen.width - 12 * s, Screen.height - 8 * s), Loc.Get("proto_note"), note);
         }
+
+        static readonly Color OutlineBrown = new Color(0.33f, 0.15f, 0.06f, 1f);
+        /// <summary>Cream lettering with a thick dark-brown outline, as on the concept plaques.</summary>
+        void Title(Rect r, string text, GUIStyle st) => MixedText.LabelOutlined(r, text, st, OutlineBrown, Mathf.Max(2f, st.fontSize * 0.075f));
 
         Rect C(float w, float h, float cy) => new Rect((Screen.width - w * s) / 2f, cy * s - h * s / 2f, w * s, h * s);
 
@@ -306,29 +312,28 @@ namespace OneMoreBite.Game
         void DrawMainMenu()
         {
             if (overlayScreen) { DrawOverlayScreen(); return; }
+            if (settingsScreen) { DrawSettings(); return; }
             var r = new Rect(80 * s, 60 * s, 560 * s, 900 * s);
             Plank(r);
-            MixedText.Label(new Rect(r.x, r.y + 30 * s, r.width, 150 * s), "ONE MORE\nBITE", big);
-            float y = r.y + 200 * s;
-            const float step = 96f, bh = 78f;
+            var logo = new GUIStyle(big) { fontSize = Mathf.RoundToInt(88 * s) };
+            Title(new Rect(r.x, r.y + 28 * s, r.width, 190 * s), "ONE MORE\nBITE", logo);
+            float y = r.y + 245 * s;
+            const float step = 100f, bh = 82f;
+            var br = new System.Func<float, Rect>(yy => new Rect(r.x + 70 * s, yy, r.width - 140 * s, bh * s));
             if (SaveSystem.HasSave)
             {
-                if (MixedText.Button(new Rect(r.x + 70 * s, y, r.width - 140 * s, bh * s), Loc.Get("continue"), button)) gm.ContinueSaved();
+                if (MixedText.Button(br(y), Loc.Get("continue"), button)) gm.ContinueSaved();
                 y += step * s;
             }
-            if (MixedText.Button(new Rect(r.x + 70 * s, y, r.width - 140 * s, bh * s), Loc.Get("play"), button)) gm.OpenTreeSelect();
+            if (MixedText.Button(br(y), Loc.Get("play"), button)) gm.OpenTreeSelect();
             y += step * s;
-            if (MixedText.Button(new Rect(r.x + 70 * s, y, r.width - 140 * s, bh * s), Loc.Get("overlays"), button)) { overlayScreen = true; confirmNewStream = false; }
+            if (MixedText.Button(br(y), Loc.Get("settings"), button)) settingsScreen = true;
             y += step * s;
-            if (MixedText.Button(new Rect(r.x + 70 * s, y, r.width - 140 * s, bh * s), Loc.Get("test_gifts"), button)) gm.EnterTestMode();
+            if (MixedText.Button(br(y), Loc.Get("overlays"), button)) { overlayScreen = true; confirmNewStream = false; }
             y += step * s;
-            if (MixedText.Button(new Rect(r.x + 70 * s, y, r.width - 140 * s, bh * s), Loc.Get("lang"), button))
-            {
-                Loc.Current = Loc.Current == Lang.RU ? Lang.EN : Lang.RU;
-                StatsStore.Publish(); // overlay titles follow the game language
-            }
+            if (MixedText.Button(br(y), Loc.Get("test_gifts"), button)) gm.EnterTestMode();
             y += step * s;
-            if (MixedText.Button(new Rect(r.x + 70 * s, y, r.width - 140 * s, bh * s), Loc.Get("quit"), button))
+            if (MixedText.Button(br(y), Loc.Get("quit"), button))
             {
 #if UNITY_EDITOR
                 UnityEditor.EditorApplication.isPlaying = false;
@@ -336,6 +341,107 @@ namespace OneMoreBite.Game
                 Application.Quit();
 #endif
             }
+        }
+
+        // ───────────────────────── «Настройки»: gift durations, sound volumes, language ─────────────────────────
+
+        bool settingsScreen;
+
+        void DrawSettings()
+        {
+            var r = C(1320, 940, 540);
+            Plank(r);
+            Title(new Rect(r.x, r.y + 22 * s, r.width, 90 * s), Loc.Get("settings"), big);
+            var head = new GUIStyle(mid) { fontSize = Mathf.RoundToInt(34 * s) };
+            var lab = new GUIStyle(mid) { alignment = TextAnchor.MiddleLeft, fontSize = Mathf.RoundToInt(28 * s) };
+            var val = new GUIStyle(lab) { alignment = TextAnchor.MiddleCenter };
+            float colW = (r.width - 180 * s) / 2f;
+            float lx = r.x + 60 * s, rx = lx + colW + 60 * s;
+
+            // left column: gift durations (seconds, saved for the next launch)
+            float y = r.y + 140 * s;
+            var box = new Rect(lx, y, colW, 420 * s);
+            Plank(box, plankDark);
+            Title(new Rect(box.x, box.y + 14 * s, box.width, 60 * s), Loc.Get("gift_times"), head);
+            float ry = box.y + 100 * s;
+            DurationSetting(new Rect(box.x + 24 * s, ry, box.width - 48 * s, 70 * s), Loc.Get("woodpecker"), ref gm.Settings.woodpeckerSeconds, lab, val); ry += 95 * s;
+            DurationSetting(new Rect(box.x + 24 * s, ry, box.width - 48 * s, 70 * s), Loc.Get("helper"), ref gm.Settings.helperSeconds, lab, val); ry += 95 * s;
+            DurationSetting(new Rect(box.x + 24 * s, ry, box.width - 48 * s, 70 * s), Loc.Get("chainsaw"), ref gm.Settings.chainsawSeconds, lab, val);
+
+            // right column: sound (applied at once, kept between launches)
+            var sbox = new Rect(rx, y, colW, 420 * s);
+            Plank(sbox, plankDark);
+            Title(new Rect(sbox.x, sbox.y + 14 * s, sbox.width, 60 * s), Loc.Get("sound"), head);
+            float sy = sbox.y + 92 * s;
+            string[] keys = { "vol_master", "vol_music", "vol_ambience", "vol_effects" };
+            for (int i = 0; i < 4; i++)
+            {
+                var ch = (SoundSettings.Channel)i;
+                MixedText.Label(new Rect(sbox.x + 28 * s, sy, sbox.width - 56 * s, 34 * s), Loc.Get(keys[i]), lab);
+                float v = WoodSlider(new Rect(sbox.x + 36 * s, sy + 38 * s, sbox.width - 190 * s, 30 * s), SoundSettings.Get(ch), 7100 + i);
+                SoundSettings.Set(ch, v);
+                MixedText.Label(new Rect(sbox.xMax - 122 * s, sy + 30 * s, 100 * s, 44 * s), Mathf.RoundToInt(v * 100f) + "%", val);
+                sy += 80 * s;
+            }
+
+            // language
+            float ly = y + 450 * s;
+            MixedText.Label(new Rect(lx, ly, colW * 0.45f, 80 * s), Loc.Get("language") + ":", lab);
+            if (MixedText.Button(new Rect(lx + colW * 0.45f, ly, colW * 0.55f, 80 * s), Loc.Get("lang_name"), button))
+            {
+                Loc.Current = Loc.Current == Lang.RU ? Lang.EN : Lang.RU;
+                StatsStore.Publish(); // overlay titles follow the game language
+            }
+            if (MixedText.Button(new Rect(r.x + r.width / 2 - 170 * s, r.yMax - 120 * s, 340 * s, 86 * s), Loc.Get("back"), button))
+            {
+                settingsScreen = false;
+                PlayerPrefs.Save();
+            }
+        }
+
+        void DurationSetting(Rect row, string label, ref float seconds, GUIStyle lab, GUIStyle val)
+        {
+            MixedText.Label(new Rect(row.x, row.y, row.width * 0.56f, row.height), label, lab);
+            float bx = row.x + row.width * 0.56f, bw = row.height;
+            var pm = new GUIStyle(button) { fontSize = Mathf.RoundToInt(row.height * 0.62f) };
+            if (MixedText.Button(new Rect(bx, row.y, bw, row.height), "−", pm)) { seconds = Mathf.Max(1f, seconds - 1f); gm.SaveSettings(); }
+            MixedText.Label(new Rect(bx + bw, row.y, row.width * 0.44f - bw * 2, row.height), Loc.Get("sec", seconds.ToString("0")), val);
+            if (MixedText.Button(new Rect(row.xMax - bw, row.y, bw, row.height), "+", pm)) { seconds = Mathf.Min(120f, seconds + 1f); gm.SaveSettings(); }
+        }
+
+        /// <summary>Slider made of wood: dark groove, light filled part, round light knob. Click or drag anywhere on it.</summary>
+        float WoodSlider(Rect r, float value, int hint)
+        {
+            int id = GUIUtility.GetControlID(hint, FocusType.Passive, r);
+            var e = Event.current;
+            var hit = new Rect(r.x - 10 * s, r.y - 12 * s, r.width + 20 * s, r.height + 24 * s);
+            switch (e.GetTypeForControl(id))
+            {
+                case EventType.MouseDown:
+                    if (hit.Contains(e.mousePosition) && e.button == 0) { GUIUtility.hotControl = id; value = Mathf.InverseLerp(r.x, r.xMax, e.mousePosition.x); GUI.changed = true; e.Use(); }
+                    break;
+                case EventType.MouseDrag:
+                    if (GUIUtility.hotControl == id) { value = Mathf.InverseLerp(r.x, r.xMax, e.mousePosition.x); GUI.changed = true; e.Use(); }
+                    break;
+                case EventType.MouseUp:
+                    if (GUIUtility.hotControl == id) { GUIUtility.hotControl = 0; e.Use(); }
+                    break;
+                case EventType.Repaint:
+                    var groove = new Rect(r.x, r.y + r.height * 0.25f, r.width, r.height * 0.5f);
+                    NineSlice(groove, boardDark != null ? boardDark : plankDark, 96f, groove.height * 0.5f);
+                    if (value > 0.01f)
+                    {
+                        var fill = new Rect(groove.x, groove.y, Mathf.Max(groove.height, groove.width * value), groove.height);
+                        NineSlice(fill, boardLight != null ? boardLight : plankLight, 96f, fill.height * 0.5f);
+                    }
+                    float kx = Mathf.Lerp(r.x, r.xMax, value), kr = r.height * 0.75f;
+                    var knob = new Rect(kx - kr, r.center.y - kr, kr * 2, kr * 2);
+                    GUI.color = OutlineBrown; GUI.DrawTexture(new Rect(knob.x - 2, knob.y - 1, knob.width + 4, knob.height + 4), circle);
+                    GUI.color = new Color(0.95f, 0.78f, 0.55f); GUI.DrawTexture(knob, circle);
+                    GUI.color = Color.white;
+                    break;
+            }
+            return Mathf.Clamp01(value);
         }
 
         /// <summary>«Оверлеи для эфира»: two independent links with copy buttons, live preview, «Новый эфир».</summary>
@@ -416,7 +522,7 @@ namespace OneMoreBite.Game
         {
             var r = C(760, 900, 540);
             Plank(r);
-            MixedText.Label(new Rect(r.x, r.y + 20 * s, r.width, 80 * s), Loc.Get("choose_tree"), mid);
+            Title(new Rect(r.x, r.y + 20 * s, r.width, 80 * s), Loc.Get("choose_tree"), mid);
             float y = r.y + 110 * s;
             for (int i = 0; i < TreeCatalog.Count; i++)
             {
@@ -428,7 +534,7 @@ namespace OneMoreBite.Game
                 {
                     if (MixedText.Button(br, name, button)) gm.StartNewRound(sp.Id);
                 }
-                else MixedText.Label(br, name + "  (" + Loc.Get("not_yet") + ")", buttonDisabled);
+                else MixedText.Button(br, name + "  (" + Loc.Get("not_yet") + ")", buttonDisabled);   // dimmed, does nothing
                 y += 86 * s;
             }
             if (MixedText.Button(new Rect(r.x + 200 * s, r.yMax - 100 * s, r.width - 400 * s, 70 * s), Loc.Get("back"), button)) gm.EnterMenu();
@@ -605,20 +711,20 @@ namespace OneMoreBite.Game
             // sender
             GUILayout.BeginHorizontal();
             if (MixedText.LayoutButton("<", b, GUILayout.Width(44 * s), GUILayout.Height(bh))) { asStreamer = false; viewerIndex = (viewerIndex + SampleViewers.Length - 1) % SampleViewers.Length; }
-            MixedText.LayoutLabel((asStreamer ? "Лиза (ручная команда): @" + StreamerNick : "@" + Ellipsize(SampleViewers[viewerIndex].nick, 26)), t, GUILayout.Height(bh));
+            MixedText.LayoutLabel((asStreamer ? Loc.Get("t_manual", StreamerNick) : "@" + Ellipsize(SampleViewers[viewerIndex].nick, 26)), t, GUILayout.Height(bh));
             if (MixedText.LayoutButton(">", b, GUILayout.Width(44 * s), GUILayout.Height(bh))) { asStreamer = false; viewerIndex = (viewerIndex + 1) % SampleViewers.Length; }
             GUILayout.EndHorizontal();
             asStreamer = MixedText.LayoutToggle(asStreamer, " " + Loc.Get("test_as_streamer"), t);
 
             // gifts
             MixedText.LayoutLabel(Loc.Get("test_gifts_header"), h);
-            Row(b, bh, ("Топор (follow)", () => Send(ActionKind.Axe)), ("Дятел", () => Send(ActionKind.Woodpecker)));
-            Row(b, bh, ("Бензопила", () => Send(ActionKind.Chainsaw)), ("Помощник", () => Send(ActionKind.Helper)));
-            Row(b, bh, ("Заморозка +50", () => Send(ActionKind.Freeze)), ("Полный рестарт", () => Send(ActionKind.FullRestart)));
+            Row(b, bh, (Loc.Get("t_axe"), () => Send(ActionKind.Axe)), (Loc.Get("t_woodpecker"), () => Send(ActionKind.Woodpecker)));
+            Row(b, bh, (Loc.Get("t_chainsaw"), () => Send(ActionKind.Chainsaw)), (Loc.Get("t_helper"), () => Send(ActionKind.Helper)));
+            Row(b, bh, (Loc.Get("t_freeze"), () => Send(ActionKind.Freeze)), (Loc.Get("t_restart"), () => Send(ActionKind.FullRestart)));
             GUILayout.BeginHorizontal();
-            if (MixedText.LayoutButton("Дождь −", b, GUILayout.Height(bh))) Send(ActionKind.Rain, ParseInt(rainText, 50));
+            if (MixedText.LayoutButton(Loc.Get("t_rain"), b, GUILayout.Height(bh))) Send(ActionKind.Rain, ParseInt(rainText, 50));
             rainText = GUILayout.TextField(rainText, 5, tf, GUILayout.Width(70 * s), GUILayout.Height(bh));
-            if (MixedText.LayoutButton("Ремонт −", b, GUILayout.Height(bh))) Send(ActionKind.Reconstruct, ParseInt(reconstructText, 250));
+            if (MixedText.LayoutButton(Loc.Get("t_repair"), b, GUILayout.Height(bh))) Send(ActionKind.Reconstruct, ParseInt(reconstructText, 250));
             reconstructText = GUILayout.TextField(reconstructText, 5, tf, GUILayout.Width(70 * s), GUILayout.Height(bh));
             GUILayout.EndHorizontal();
 
@@ -630,29 +736,29 @@ namespace OneMoreBite.Game
             MixedText.LayoutLabel("% =", t, GUILayout.Width(40 * s), GUILayout.Height(bh));
             percentText = GUILayout.TextField(percentText, 3, tf, GUILayout.Width(70 * s), GUILayout.Height(bh));
             GUILayout.EndHorizontal();
-            Row(b, bh, ("Сгрызть N", () => Send(ActionKind.DamageAmount, ParseInt(amountText, 10))), ("Сгрызть %", () => Send(ActionKind.DamagePercent, ParseInt(percentText, 10))));
-            Row(b, bh, ("Восстановить N", () => Send(ActionKind.HealAmount, ParseInt(amountText, 10))), ("Восстановить %", () => Send(ActionKind.HealPercent, ParseInt(percentText, 10))));
-            Row(b, bh, ("Сгрызть 100%", () => Send(ActionKind.DamagePercent, 100)), ("Повтор того же события", () => { if (lastTestEvent != null) gm.ReceiveEvent(lastTestEvent.Clone()); }));
+            Row(b, bh, (Loc.Get("t_dmg_n"), () => Send(ActionKind.DamageAmount, ParseInt(amountText, 10))), (Loc.Get("t_dmg_p"), () => Send(ActionKind.DamagePercent, ParseInt(percentText, 10))));
+            Row(b, bh, (Loc.Get("t_heal_n"), () => Send(ActionKind.HealAmount, ParseInt(amountText, 10))), (Loc.Get("t_heal_p"), () => Send(ActionKind.HealPercent, ParseInt(percentText, 10))));
+            Row(b, bh, (Loc.Get("t_dmg_100"), () => Send(ActionKind.DamagePercent, 100)), (Loc.Get("t_repeat"), () => { if (lastTestEvent != null) gm.ReceiveEvent(lastTestEvent.Clone()); }));
 
             // scenario checks from the concept
             MixedText.LayoutLabel(Loc.Get("test_scenarios_header"), h);
-            Row(b, bh, ("Дятел от двух зрителей", () =>
+            Row(b, bh, (Loc.Get("t_two_wp"), () =>
             {
                 gm.ReceiveEvent(NewTestEvent(ActionKind.Woodpecker, Contributor.Viewer("tv-01", SampleViewers[0].nick, "")));
                 gm.ReceiveEvent(NewTestEvent(ActionKind.Woodpecker, Contributor.Viewer("tv-02", SampleViewers[1].nick, "")));
-            }), ("2 подписки: 2 зрителя", () =>
+            }), (Loc.Get("t_two_follow"), () =>
             {
                 gm.ReceiveEvent(NewTestEvent(ActionKind.Axe, Contributor.Viewer("tv-03", SampleViewers[2].nick, "")));
                 gm.ReceiveEvent(NewTestEvent(ActionKind.Axe, Contributor.Viewer("tv-05", SampleViewers[4].nick, "")));
             }));
-            Row(b, bh, ("18 помощников", () =>
+            Row(b, bh, (Loc.Get("t_18_helpers"), () =>
             {
                 for (int i = 0; i < 18; i++)
                 {
                     var v = SampleViewers[i % SampleViewers.Length];
                     gm.ReceiveEvent(NewTestEvent(ActionKind.Helper, Contributor.Viewer(v.id, v.nick, "")));
                 }
-            }), ("Очередь: 6 бензопил", () =>
+            }), (Loc.Get("t_6_saws"), () =>
             {
                 for (int i = 0; i < 6; i++)
                 {
@@ -663,15 +769,15 @@ namespace OneMoreBite.Game
 
             // durations (persisted setting)
             MixedText.LayoutLabel(Loc.Get("test_durations_header"), h);
-            DurationRow("Дятел", ref gm.Settings.woodpeckerSeconds, t, b, bh);
-            DurationRow("Помощник", ref gm.Settings.helperSeconds, t, b, bh);
-            DurationRow("Бензопила", ref gm.Settings.chainsawSeconds, t, b, bh);
+            DurationRow(Loc.Get("woodpecker"), ref gm.Settings.woodpeckerSeconds, t, b, bh);
+            DurationRow(Loc.Get("helper"), ref gm.Settings.helperSeconds, t, b, bh);
+            DurationRow(Loc.Get("chainsaw"), ref gm.Settings.chainsawSeconds, t, b, bh);
 
             // status
             if (gm.Engine != null)
             {
                 var es = gm.Engine.State;
-                MixedText.LayoutLabel($"Работают: {es.active.Count} (помощников {gm.Engine.ActiveCount(ActionKind.Helper)}/15) · в очереди: топоры/дятлы/пилы {es.spatialQueue.Count}, помощники {es.helperQueue.Count}, дождь/ремонт {es.healQueue.Count}", t);
+                MixedText.LayoutLabel(Loc.Get("t_status", es.active.Count, gm.Engine.ActiveCount(ActionKind.Helper), es.spatialQueue.Count, es.helperQueue.Count, es.healQueue.Count), t);
             }
             foreach (var line in gm.EventLog) MixedText.LayoutLabel(line, t);
 
@@ -693,7 +799,7 @@ namespace OneMoreBite.Game
             GUILayout.BeginHorizontal();
             MixedText.LayoutLabel(label, t, GUILayout.Width(150 * s), GUILayout.Height(bh));
             if (MixedText.LayoutButton("−", b, GUILayout.Width(50 * s), GUILayout.Height(bh))) { seconds = Mathf.Max(1f, seconds - 1f); gm.SaveSettings(); }
-            MixedText.LayoutLabel(seconds.ToString("0") + " с", t, GUILayout.Width(70 * s), GUILayout.Height(bh));
+            MixedText.LayoutLabel(Loc.Get("sec", seconds.ToString("0")), t, GUILayout.Width(70 * s), GUILayout.Height(bh));
             if (MixedText.LayoutButton("+", b, GUILayout.Width(50 * s), GUILayout.Height(bh))) { seconds = Mathf.Min(120f, seconds + 1f); gm.SaveSettings(); }
             GUILayout.EndHorizontal();
         }
@@ -713,7 +819,7 @@ namespace OneMoreBite.Game
             Plank(r);
             var title = new GUIStyle(big) { fontSize = Mathf.RoundToInt(Mathf.Lerp(80f, 38f, k) * scale * s) };
             var sub = new GUIStyle(small) { fontSize = Mathf.RoundToInt(Mathf.Lerp(32f, 22f, k) * scale * s) };
-            MixedText.Label(new Rect(r.x, r.y + r.height * 0.08f, r.width, r.height * 0.6f), Loc.Get("cracking"), title);
+            Title(new Rect(r.x, r.y + r.height * 0.08f, r.width, r.height * 0.6f), Loc.Get("cracking"), title);
             MixedText.Label(new Rect(r.x, r.y + r.height * 0.62f, r.width, r.height * 0.3f), Loc.Get("cracking_sub"), sub);
         }
 
@@ -722,9 +828,10 @@ namespace OneMoreBite.Game
             GUI.color = new Color(0, 0, 0, 0.35f);
             GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), white);
             GUI.color = Color.white;
-            var r = C(620, 620, 560);
+            if (settingsScreen) { DrawSettings(); return; }
+            var r = C(620, 720, 560);
             Plank(r);
-            MixedText.Label(new Rect(r.x, r.y + 20 * s, r.width, 90 * s), Loc.Get("pause"), big);
+            Title(new Rect(r.x, r.y + 20 * s, r.width, 90 * s), Loc.Get("pause"), big);
             float y = r.y + 140 * s;
             if (MixedText.Button(new Rect(r.x + 80 * s, y, r.width - 160 * s, 80 * s), Loc.Get("resume"), button)) gm.Resume();
             y += 100 * s;
@@ -732,6 +839,8 @@ namespace OneMoreBite.Game
             {
                 if (gm.TestMode) { gm.Resume(); gm.ExitTestMode(); } else gm.EnterTestMode();
             }
+            y += 100 * s;
+            if (MixedText.Button(new Rect(r.x + 80 * s, y, r.width - 160 * s, 80 * s), Loc.Get("settings"), button)) settingsScreen = true;
             y += 100 * s;
             if (MixedText.Button(new Rect(r.x + 80 * s, y, r.width - 160 * s, 80 * s), Loc.Get("start_over"), button)) gm.RestartCurrentTree();
             y += 100 * s;
@@ -743,7 +852,7 @@ namespace OneMoreBite.Game
             var d = gm.Round.Data;
             var r = C(900, 420, 470);
             Plank(r);
-            MixedText.Label(new Rect(r.x, r.y + 25 * s, r.width, 80 * s), Loc.Get("felled_by"), mid);
+            Title(new Rect(r.x, r.y + 25 * s, r.width, 80 * s), Loc.Get("felled_by"), mid);
             bool beaver = d.winner == null || d.winner.kind == ContributorKind.Beaver;
             string name = beaver ? Loc.Get("beaver") : "@" + d.winner.nick;
             // avatar (neutral icon until avatars are loaded in stage 3/6)
@@ -752,7 +861,7 @@ namespace OneMoreBite.Game
             GUI.DrawTexture(av, circle);
             GUI.color = Color.white;
             MixedText.Label(av, beaver ? Loc.Get("beaver").Substring(0, 1) : "?", big);
-            MixedText.Label(new Rect(av.xMax + 20 * s, r.y + 120 * s, r.xMax - av.xMax - 60 * s, 170 * s), name, big);
+            Title(new Rect(av.xMax + 20 * s, r.y + 120 * s, r.xMax - av.xMax - 60 * s, 170 * s), name, big);
             if (MixedText.Button(new Rect(r.x + r.width / 2 - 160 * s, r.yMax - 110 * s, 320 * s, 80 * s), Loc.Get("next"), button)) gm.WinnerContinue();
         }
 
@@ -761,8 +870,8 @@ namespace OneMoreBite.Game
             var d = gm.Round.Data;
             var r = C(1000, 820, 540);
             Plank(r);
-            MixedText.Label(new Rect(r.x, r.y + 30 * s, r.width, 90 * s), Loc.Get("total_bites", FormatNumber(d.progress)), big);
-            MixedText.Label(new Rect(r.x, r.y + 140 * s, r.width, 60 * s), Loc.Get("top5"), mid);
+            Title(new Rect(r.x, r.y + 30 * s, r.width, 90 * s), Loc.Get("total_bites", FormatNumber(d.progress)), big);
+            Title(new Rect(r.x, r.y + 140 * s, r.width, 60 * s), Loc.Get("top5"), mid);
             var top = gm.Round.TopContributors(5);
             float y = r.y + 210 * s;
             if (top.Count == 0) MixedText.Label(new Rect(r.x, y, r.width, 60 * s), Loc.Get("no_viewers"), small);

@@ -65,6 +65,46 @@ namespace OneMoreBite.Game
             { "yes_reset",    new[] { "Да, обнулить", "Yes, reset" } },
             { "no",           new[] { "Нет", "No" } },
             { "empty_top",    new[] { "Пока пусто", "Empty for now" } },
+            { "settings",     new[] { "Настройки", "Settings" } },
+            { "gift_times",   new[] { "Время работы подарков", "Gift durations" } },
+            { "woodpecker",   new[] { "Дятел", "Woodpecker" } },
+            { "helper",       new[] { "Бобёр-помощник", "Helper beaver" } },
+            { "chainsaw",     new[] { "Бензопила", "Chainsaw" } },
+            { "sec",          new[] { "{0} с", "{0} s" } },
+            { "sound",        new[] { "Настройки звука", "Sound settings" } },
+            { "vol_master",   new[] { "Общая громкость", "Master volume" } },
+            { "vol_music",    new[] { "Музыка", "Music" } },
+            { "vol_ambience", new[] { "Звуки окружения", "Ambience" } },
+            { "vol_effects",  new[] { "Эффекты", "Effects" } },
+            { "language",     new[] { "Язык", "Language" } },
+            { "lang_name",    new[] { "Русский", "English" } },
+            // gift test panel
+            { "t_axe",        new[] { "Топор (follow)", "Axe (follow)" } },
+            { "t_woodpecker", new[] { "Дятел", "Woodpecker" } },
+            { "t_chainsaw",   new[] { "Бензопила", "Chainsaw" } },
+            { "t_helper",     new[] { "Помощник", "Helper" } },
+            { "t_freeze",     new[] { "Заморозка +50", "Freeze +50" } },
+            { "t_restart",    new[] { "Полный рестарт", "Full restart" } },
+            { "t_rain",       new[] { "Дождь −", "Rain −" } },
+            { "t_repair",     new[] { "Ремонт −", "Repair −" } },
+            { "t_dmg_n",      new[] { "Сгрызть N", "Gnaw N" } },
+            { "t_dmg_p",      new[] { "Сгрызть %", "Gnaw %" } },
+            { "t_heal_n",     new[] { "Восстановить N", "Restore N" } },
+            { "t_heal_p",     new[] { "Восстановить %", "Restore %" } },
+            { "t_dmg_100",    new[] { "Сгрызть 100%", "Gnaw 100%" } },
+            { "t_repeat",     new[] { "Повтор того же события", "Same event again" } },
+            { "t_two_wp",     new[] { "Дятел от двух зрителей", "Woodpecker from two viewers" } },
+            { "t_two_follow", new[] { "2 подписки: 2 зрителя", "2 follows: 2 viewers" } },
+            { "t_18_helpers", new[] { "18 помощников", "18 helpers" } },
+            { "t_6_saws",     new[] { "Очередь: 6 бензопил", "Queue: 6 chainsaws" } },
+            { "t_manual",     new[] { "{0} (ручная команда): @{0}", "{0} (manual command): @{0}" } },
+            { "t_status",     new[] { "Работают: {0} (помощников {1}/15) · в очереди: топоры/дятлы/пилы {2}, помощники {3}, дождь/ремонт {4}",
+                                      "Running: {0} (helpers {1}/15) · queued: axes/woodpeckers/saws {2}, helpers {3}, rain/repair {4}" } },
+            { "r_accepted",   new[] { "принято", "accepted" } },
+            { "r_duplicate",  new[] { "ПОВТОР отклонён", "DUPLICATE rejected" } },
+            { "r_noround",    new[] { "нет раунда, аннулировано", "no round, cancelled" } },
+            { "r_paused",     new[] { "пауза, аннулировано", "paused, cancelled" } },
+            { "r_mode",       new[] { "не тот режим", "wrong mode" } },
         };
 
         public static string Get(string key)
@@ -74,5 +114,6 @@ namespace OneMoreBite.Game
         }
 
         public static string Get(string key, object a) => string.Format(Get(key), a);
+        public static string Get(string key, params object[] a) => string.Format(Get(key), a);
     }
 }

@@ -156,6 +156,24 @@ namespace OneMoreBite.Game
 
         public static void Label(Rect r, string text, GUIStyle st) => Draw(r, text, st);
 
+        /// <summary>Text with a thick dark outline (the cream-on-brown lettering of the wooden plaques).</summary>
+        public static void LabelOutlined(Rect r, string text, GUIStyle st, Color outline, float px)
+        {
+            if (Event.current.type == EventType.Repaint && px > 0.5f)
+            {
+                const int n = 12;
+                for (int i = 0; i < n; i++)
+                {
+                    float a = i * Mathf.PI * 2f / n;
+                    Draw(new Rect(r.x + Mathf.Cos(a) * px, r.y + Mathf.Sin(a) * px, r.width, r.height), text, st, outline);
+                }
+                // soft drop shadow under the outline
+                var sh = outline; sh.a *= 0.45f;
+                Draw(new Rect(r.x, r.y + px * 1.8f, r.width, r.height), text, st, sh);
+            }
+            Draw(r, text, st);
+        }
+
         /// <summary>Optional custom button face (rect, style, hovered, pressed) — the wooden boards of GameHud.</summary>
         public static System.Action<Rect, GUIStyle, bool, bool> ButtonBackground;
 
