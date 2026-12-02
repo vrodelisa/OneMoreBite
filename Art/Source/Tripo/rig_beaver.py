@@ -95,20 +95,34 @@ for p in lids.data.polygons: p.use_smooth = True
 
 # ───────────────────────── helper tuft (hidden on the main beaver) ─────────────────────────
 def make_tuft():
+    # a soft, rounded clay curl (not spikes): a few fused drops on top of the head, the last one curling forward
     bm = bmesh.new()
-    top = Vector((0.0, -0.19, 0.79))
-    for i, (ang, tilt, length) in enumerate(((-30, 16, 0.10), (0, 4, 0.12), (28, -12, 0.095))):
-        m = Matrix.Translation(top + Vector((math.sin(math.radians(ang)) * 0.035, 0.012 * i, -0.02))) @ \
-            Euler((math.radians(-25 + tilt), math.radians(ang * 0.9), 0)).to_matrix().to_4x4()
-        r = bmesh.ops.create_cone(bm, cap_ends=True, segments=12, radius1=0.028, radius2=0.003, depth=length)
-        bmesh.ops.translate(bm, verts=r["verts"], vec=Vector((0, 0, length / 2)))
-        bmesh.ops.transform(bm, matrix=m, verts=r["verts"])
+    blobs = [  # centre, radii (x, y, z)
+        ((0.000, -0.185, 0.790), (0.046, 0.042, 0.030)),   # base, half sunk into the head
+        ((0.000, -0.200, 0.822), (0.036, 0.033, 0.034)),   # body of the curl
+        ((0.000, -0.232, 0.846), (0.027, 0.028, 0.024)),   # rounded tip, leaning forward
+        ((0.000, -0.258, 0.840), (0.017, 0.017, 0.016)),   # the curl turning down
+        ((0.026, -0.178, 0.808), (0.024, 0.024, 0.022)),   # soft side tufts
+        ((-0.026, -0.178, 0.808), (0.024, 0.024, 0.022)),
+    ]
+    for c, r in blobs:
+        res = bmesh.ops.create_uvsphere(bm, u_segments=24, v_segments=14, radius=1.0)
+        bmesh.ops.scale(bm, vec=Vector(r), verts=res["verts"])
+        bmesh.ops.translate(bm, vec=Vector(c), verts=res["verts"])
     me = bpy.data.meshes.new("Tuft"); bm.to_mesh(me); bm.free()
+    ob = bpy.data.objects.new("Tuft", me); scene.collection.objects.link(ob)
+    select_only([ob], ob)
+    rm = ob.modifiers.new("fuse", "REMESH"); rm.mode = "VOXEL"; rm.voxel_size = 0.0045
+    bpy.ops.object.modifier_apply(modifier=rm.name)
+    sm = ob.modifiers.new("soft", "SMOOTH"); sm.factor = 0.8; sm.iterations = 12
+    bpy.ops.object.modifier_apply(modifier=sm.name)
+    dec = ob.modifiers.new("dec", "DECIMATE"); dec.ratio = min(1.0, 700 / max(1, len(ob.data.polygons)))
+    bpy.ops.object.modifier_apply(modifier=dec.name)
+    me = ob.data
     me.uv_layers.new(name="UVMap")
     uv = uv_colour_point(Vector((0.150, -0.125, 0.728)))  # dark brown of the ears
     for l in me.uv_layers[0].data: l.uv = uv
     for p in me.polygons: p.use_smooth = True
-    ob = bpy.data.objects.new("Tuft", me); scene.collection.objects.link(ob)
     return ob
 
 tuft = make_tuft()

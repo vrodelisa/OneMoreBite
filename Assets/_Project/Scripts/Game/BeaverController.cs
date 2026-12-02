@@ -62,9 +62,34 @@ namespace OneMoreBite.Game
             get
             {
                 var p = transform.position; p.y = 0;
-                return p.magnitude <= trunkRadius + bodyRadius + biteReach;
+                return p.magnitude <= StandRadius(AngleDeg) + 0.15f;
             }
         }
+
+        /// <summary>Trunk surface radius at a side angle and height (the notch makes it smaller). Set by GameManager.</summary>
+        public System.Func<float, float, float> SurfaceRadius;
+
+        // How far Lisa's beaver reaches forward of its feet at the chomp of the bite, per height (metres, measured on
+        // the rigged model in Blender: Art/Source/Tripo/rig_beaver.py, Bite frames 10–22) and how much of that may
+        // touch the wood: the teeth bite in 1.5 cm, the paws just touch, the belly and legs stay outside.
+        static readonly float[] ReachH = { 0.14f, 0.26f, 0.37f, 0.46f, 0.53f, 0.60f, 0.70f };
+        static readonly float[] ReachD = { 0.424f, 0.426f, 0.561f, 0.567f, 0.563f, 0.545f, 0.501f };
+        static readonly float[] ReachIn = { 0f, 0f, 0.005f, 0.015f, 0.015f, 0f, 0f };
+
+        /// <summary>Distance from the trunk axis at which the beaver stands so that, leaning in to bite, its teeth meet
+        /// the wood (or the bottom of the notch) and nothing sinks into the trunk. scale = model scale (helpers 0.68).</summary>
+        public static float StandRadiusFor(float angleDeg, float scale, float trunkR, System.Func<float, float, float> surface)
+        {
+            float r = 0f;
+            for (int i = 0; i < ReachH.Length; i++)
+            {
+                float s = surface != null ? surface(angleDeg, ReachH[i] * scale) : trunkR;
+                r = Mathf.Max(r, s + (ReachD[i] - ReachIn[i]) * scale);
+            }
+            return r;
+        }
+
+        public float StandRadius(float angleDeg) => StandRadiusFor(angleDeg, 1f, trunkRadius, SurfaceRadius);
 
         public bool IsBiting => biteT >= 0f;
 
@@ -156,13 +181,19 @@ namespace OneMoreBite.Game
             var pos = transform.position; pos.y = 0;
             var delta = velocity * dt;
             int steps = Mathf.Max(1, Mathf.CeilToInt(delta.magnitude / 0.04f));
-            float minR = trunkRadius + bodyRadius;
+            float minR = StandRadius(AngleDeg);
             for (int i = 0; i < steps; i++)
             {
                 pos += delta / steps;
                 float r = pos.magnitude;
                 if (r < minR) pos = (r < 1e-4f ? -fwd : pos / r) * minR;
                 else if (r > arenaRadius) pos = pos / r * arenaRadius;
+            }
+            // chewing: settle to the exact bite distance (steps in as the notch gets deeper, never into the bark)
+            if (IsBiting)
+            {
+                float r = pos.magnitude;
+                if (r > 1e-4f) pos = pos / r * Mathf.MoveTowards(r, minR, 0.6f * dt);
             }
             pos.y = y;
             transform.position = pos;

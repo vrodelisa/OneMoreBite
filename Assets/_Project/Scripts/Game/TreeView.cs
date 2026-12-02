@@ -131,6 +131,14 @@ namespace OneMoreBite.Game
             TrunkMesh.Build(topMesh, NotchY, LowerTop, 0.03f, radiusAtY, segDepth, NotchY, bark, TrunkMesh.Cap.AtBottom, NotchY);
         }
 
+        /// <summary>Distance from the trunk axis to its surface at a side angle and height (smaller inside the notch).</summary>
+        public float SurfaceRadius(float angleDeg, float y)
+        {
+            int seg = Mathf.RoundToInt(angleDeg / 360f * Segments) % Segments;
+            if (seg < 0) seg += Segments;
+            return TrunkRadius - TrunkMesh.NotchProfile(y, NotchY, segDepth[seg]);
+        }
+
         /// <summary>World point on the trunk surface at a side angle (for chips / effects).</summary>
         public Vector3 SurfacePoint(float angleDeg, float y)
         {

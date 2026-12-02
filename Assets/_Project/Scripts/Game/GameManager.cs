@@ -86,6 +86,7 @@ namespace OneMoreBite.Game
             Beaver = beaverGo.AddComponent<BeaverController>();
             Beaver.cameraTransform = camGo.transform;
             Beaver.trunkRadius = Tree.TrunkRadius;
+            Beaver.SurfaceRadius = (a, y) => Tree != null ? Tree.SurfaceRadius(a, y) : Beaver.trunkRadius;
             Beaver.arenaRadius = env.arenaRadius;
             Beaver.BiteLanded += OnBeaverBite;
             Cam.beaver = beaverGo.transform;

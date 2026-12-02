@@ -417,7 +417,8 @@ namespace OneMoreBite.Game
         public override void Sync(ActiveEffect e, TreeView tree)
         {
             float trunkR = tree.TrunkRadius;
-            float targetR = trunkR + 0.3f; // a little further out so 15 helpers fit around the trunk
+            // where a 0.68-size beaver must stand so its bite meets the wood (or the notch) without sinking in
+            float targetR = BeaverController.StandRadiusFor(e.angle, 0.68f, trunkR, tree.SurfaceRadius);
             var spawn = new Vector3(e.spawnX, 0, e.spawnZ);
             float spawnR = Mathf.Max(spawn.magnitude, trunkR + 0.3f);
             float spawnA = Mathf.Atan2(e.spawnZ, e.spawnX) * Mathf.Rad2Deg;
