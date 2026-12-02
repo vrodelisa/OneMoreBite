@@ -83,7 +83,7 @@ namespace OneMoreBite.Core
         public const float MinSeparation = 24f;    // between axe / woodpecker / chainsaw
         public const float BeaverClearance = 26f;  // keep effects off the main beaver
         /// <summary>The woodpecker sits at the beaver's head height: it needs a wider gap so the beaver never hides it.</summary>
-        public const float WoodpeckerBeaverClearance = 42f;
+        public const float WoodpeckerBeaverClearance = 55f;   // the bigger woodpecker (0.5 m) stays clear of the bite spot
         /// <summary>The chainsaw is long (0.85 m) and sticks out of the trunk towards the camera side: keep it clear too.</summary>
         public const float ChainsawBeaverClearance = 48f;
         public const float HelperSeparation = 19f;     // candidate spots are 20° apart → 16 spots, enough for 15 helpers

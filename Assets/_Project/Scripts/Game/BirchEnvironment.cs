@@ -70,29 +70,43 @@ namespace OneMoreBite.Game
             // ── ground: flat play circle, gentle hills behind the bushes
             BuildGround();
 
-            // ── forest ring: mostly birches, some broad-leaved trees and a few spruces
+            // ── forest: three tiers, each spread over equal angle sectors so no direction is bald when the
+            //    camera orbits the tree. Nothing tall closer than 16.5 m (fall camera at 13 m, beaver, gifts).
             string[] birches = { "birch_bg_a", "birch_bg_b", "birch_bg_c" };
-            for (int i = 0; i < 95; i++)
+            void Tier(int count, float dMin, float dMax, float sMin, float sMax, float birchShare, float spruceShare)
             {
-                // starts beyond the fall-camera distance (13 m) so background crowns never sit in front of the camera
-                float a = R() * Mathf.PI * 2f, d = Mathf.Lerp(16.5f, 46f, Mathf.Sqrt(R()));
-                var p = new Vector3(Mathf.Cos(a) * d, 0, Mathf.Sin(a) * d);
-                p.y = GroundHeight(p.x, p.z) - 0.05f;
-                float pick = R();
-                string kit = pick < 0.72f ? birches[rnd.Next(3)] : pick < 0.9f ? "leafy_bg_a" : "spruce_bg_a";
-                Place(kit, p, R() * 360f, 0.85f + R() * 0.45f);
+                for (int i = 0; i < count; i++)
+                {
+                    float a = (i + 0.15f + R() * 0.7f) / count * Mathf.PI * 2f, d = Mathf.Lerp(dMin, dMax, R());
+                    var p = new Vector3(Mathf.Cos(a) * d, 0, Mathf.Sin(a) * d);
+                    p.y = GroundHeight(p.x, p.z) - 0.05f;
+                    float pick = R();
+                    string kit = pick < birchShare ? birches[rnd.Next(3)] : pick < 1f - spruceShare ? "leafy_bg_a" : "spruce_bg_a";
+                    Place(kit, p, R() * 360f, Mathf.Lerp(sMin, sMax, R()));
+                    // undergrowth at the foot of many trees: the forest floor never shows bare between trunks
+                    if (R() < 0.55f)
+                    {
+                        float ba = a + (R() - 0.5f) * 0.05f, bd = d + (R() - 0.5f) * 2.2f;
+                        var bp = new Vector3(Mathf.Cos(ba) * bd, 0, Mathf.Sin(ba) * bd); bp.y = GroundHeight(bp.x, bp.z) - 0.05f;
+                        Place(R() < 0.5f ? "bush_a" : "bush_b", bp, R() * 360f, 0.9f + R() * 0.8f);
+                    }
+                }
             }
+            Tier(84, 16.5f, 23f, 0.85f, 1.2f, 0.78f, 0.06f);     // front row: birches, a few broad-leaved trees
+            Tier(96, 23f, 36f, 0.9f, 1.3f, 0.68f, 0.14f);        // middle: denser crowns
+            Tier(80, 36f, 62f, 1.0f, 1.45f, 0.6f, 0.22f);        // far: closes the horizon behind the haze
 
-            // ── bushes just outside the play circle, a few more among the trees
-            for (int i = 0; i < 30; i++)
+            // ── bushes: a double row just outside the play circle, more among the trees
+            for (int row = 0; row < 2; row++)
+                for (int i = 0; i < 34; i++)
+                {
+                    float a = (i + row * 0.5f) / 34f * Mathf.PI * 2f + R() * 0.12f, d = arenaRadius + 3.0f + row * 2.2f + R() * 1.2f;
+                    var p = new Vector3(Mathf.Cos(a) * d, 0, Mathf.Sin(a) * d); p.y = GroundHeight(p.x, p.z) - 0.05f;
+                    Place(R() < 0.5f ? "bush_a" : "bush_b", p, R() * 360f, 0.8f + R() * 0.75f);
+                }
+            for (int i = 0; i < 90; i++)
             {
-                float a = i / 30f * Mathf.PI * 2f + R() * 0.15f, d = arenaRadius + 3.0f + R() * 1.6f;
-                var p = new Vector3(Mathf.Cos(a) * d, 0, Mathf.Sin(a) * d); p.y = GroundHeight(p.x, p.z) - 0.05f;
-                Place(R() < 0.5f ? "bush_a" : "bush_b", p, R() * 360f, 0.8f + R() * 0.7f);
-            }
-            for (int i = 0; i < 40; i++)
-            {
-                float a = R() * Mathf.PI * 2f, d = Mathf.Lerp(12f, 40f, R());
+                float a = (i + R()) / 90f * Mathf.PI * 2f, d = Mathf.Lerp(12f, 40f, R());
                 var p = new Vector3(Mathf.Cos(a) * d, 0, Mathf.Sin(a) * d); p.y = GroundHeight(p.x, p.z) - 0.05f;
                 Place(R() < 0.5f ? "bush_a" : "bush_b", p, R() * 360f, 0.9f + R() * 0.9f);
             }

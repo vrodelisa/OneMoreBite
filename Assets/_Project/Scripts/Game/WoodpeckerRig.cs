@@ -23,6 +23,9 @@ namespace OneMoreBite.Game
 
         /// <summary>Beak tip at the strike frame, in this object's local space (perch placement).</summary>
         public Vector3 StrikeTipLocal { get; private set; }
+        /// <summary>Model scale in the game: 0.36 m × 1.4 ≈ 0.5 m — arrival, landing and pecking read clearly,
+        /// still well smaller than the 0.8 m beaver. The perch is computed from the scaled beak tip.</summary>
+        public const float Size = 1.4f;
         public float Length(Clip c) => clips[(int)c] != null ? clips[(int)c].length : 0.3f;
         public bool Ready => visual != null && graph.IsValid();
 
@@ -32,6 +35,7 @@ namespace OneMoreBite.Game
             if (prefab == null) { Debug.LogError("[OMB] Resources/Woodpecker/Woodpecker.fbx missing"); return; }
             visual = Instantiate(prefab, transform, false).transform;
             visual.name = "Visual";
+            visual.localScale = Vector3.one * Size;
 
             var mat = CharacterMaterials.Get("Woodpecker", "woodpecker", Color.white);
             foreach (var r in visual.GetComponentsInChildren<Renderer>(true))

@@ -104,7 +104,7 @@ namespace OneMoreBite.Game
         public void SetVisible(bool v)
         {
             if (!Ready) return;
-            if (Visible != v) stage.gameObject.SetActive(v);
+            if (stage.gameObject.activeSelf != v) stage.gameObject.SetActive(v);
             Visible = v;
         }
 

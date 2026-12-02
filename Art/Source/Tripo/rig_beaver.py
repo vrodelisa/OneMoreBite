@@ -7,6 +7,7 @@
 import bpy, bmesh, sys, os, math
 import numpy as np
 from mathutils import Vector, Matrix, Euler
+from mathutils.kdtree import KDTree
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
@@ -292,6 +293,209 @@ if hidden:
     alb.pixels[:] = px2.ravel(); alb.save()
     log("repainted hidden belly patch: verts", len(hidden), "pixels", int(mask.sum()), "fur", np.round(fur, 3))
 
+# 4) real arms. In the Tripo model the arms are a low relief sculpted onto the belly (one shell, no volume of
+#    their own), so skinning them always dragged the belly along. Now:
+#    • the relief on the body is smoothed away into the belly/side (harmonic membrane, torso weights only);
+#    • the arms are rebuilt as round clay limbs along the measured bones (same thickness as the relief:
+#      ~4 cm at the shoulder, ~3 cm at the wrist), with the body's fur texture transferred onto them;
+#    • the dark paws are the ORIGINAL paw geometry and texture, cut off the belly and closed at the back.
+#    At rest the new arm covers exactly the place of the old relief, so the beaver looks the same; in motion
+#    the arms move on their own and the belly keeps its shape.
+me = body.data
+nv = len(me.vertices)
+vg_names = [g.name for g in body.vertex_groups]
+G = len(vg_names)
+arm_names = [f"{p}.{s}" for p in ("upperArm", "foreArm", "hand") for s in "LR"]
+torso_cols = [i for i, n in enumerate(vg_names) if n not in limb_bones]
+Wm = np.zeros((nv, G))
+for v in me.vertices:
+    for g in v.groups: Wm[v.index, g.group] = g.weight
+co = np.array([v.co[:] for v in me.vertices])
+orig_n = np.array([v.normal[:] for v in me.vertices])
+E = np.array([e.vertices[:] for e in me.edges])
+nbr = [[] for _ in range(nv)]
+for a_, b_ in E: nbr[a_].append(b_); nbr[b_].append(a_)
+def lum_of(c): return 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]
+
+# arm chain per side (shoulder → elbow → wrist → paw tip) and the clay radius along it
+ARM_R = [0.040, 0.041, 0.031, 0.024]          # at shoulder, elbow, wrist, paw centre
+def chain(side):
+    l = LIMBS[side]
+    return [np.array(l[0][1]), np.array(l[1][1]), np.array(l[2][1]), np.array(l[2][2])]
+def chain_param(p, ch):
+    """closest point on the chain: (segment, t, distance)"""
+    best = None
+    for si in range(3):
+        a_, b_ = ch[si], ch[si + 1]; ab = b_ - a_
+        t = float(np.clip((p - a_) @ ab / (ab @ ab), 0, 1))
+        d = float(np.linalg.norm(p - (a_ + ab * t)))
+        if best is None or d < best[2]: best = (si, t, d)
+    return best
+def radius_at(si, t): return ARM_R[si] + (ARM_R[si + 1] - ARM_R[si]) * t
+
+# paw = the dark original paw (same rule as its rigid weighting above)
+HAND_C = Vector((0.088, -0.298, 0.302))
+def near_hand(i): return (Vector((abs(co[i, 0]), co[i, 1], co[i, 2])) - HAND_C).length < 0.08
+hand_cols = [groups[f"{p_}.{s_}"].index for p_ in ("hand", "foreArm") for s_ in "LR"]
+paw = np.array([near_hand(i) and lum_of(cols[i]) < 0.24 and Wm[i, hand_cols].sum() >= 0.5 for i in range(nv)])
+pawcore = paw.copy()                                 # the copied paw: dark core only (no thin rim curls)
+for _ in range(1):                                   # the paw's soft brown rim: cleared off the belly too
+    paw = paw | np.array([not paw[i] and near_hand(i) and lum_of(cols[i]) < 0.32 and Wm[i, hand_cols].sum() >= 0.5
+                          and any(paw[j] for j in nbr[i]) for i in range(nv)])
+behind = np.array([near_hand(i) and lum_of(cols[i]) < 0.24 and not paw[i] for i in range(nv)])   # repainted patch
+# clay arm radius along the chain, measured on the model: the arm must enclose its old relief, so at rest the
+# new arm covers exactly where the relief was (90th percentile of the arm-dominated surface around the bone)
+arm_cols = [groups[n].index for n in arm_names]
+armdom = Wm[:, arm_cols].sum(1) >= 0.5
+SAMPLES = 24
+prof = {}
+for side in "LR":
+    ch = chain(side); pts = []
+    idx = [i for i in np.nonzero(armdom)[0] if (co[i, 0] > 0) == (side == "L")]
+    par = [chain_param(co[i], ch) for i in idx]
+    for k in range(SAMPLES + 1):
+        pos = 2.45 * k / SAMPLES
+        ds = [d for (si, t, d) in par if abs(si + t - pos) < 0.12 and d < 0.08]
+        pts.append(np.percentile(ds, 90) if len(ds) > 6 else None)
+    # fill gaps, clamp, smooth
+    pts = [p_ if p_ is not None else np.nan for p_ in pts]
+    arr = np.array(pts, float); ok_ = ~np.isnan(arr)
+    arr = np.interp(np.arange(len(arr)), np.nonzero(ok_)[0], arr[ok_])
+    arr = np.clip(arr, 0.026, 0.056)
+    arr = np.convolve(np.pad(arr, 2, mode="edge"), np.ones(5) / 5, mode="valid")
+    prof[side] = arr
+    log("arm radius", side, np.round(arr[::4], 3))
+def radius_side(side, pos): return float(np.interp(pos / 2.45 * SAMPLES, np.arange(SAMPLES + 1), prof[side]))
+region = np.zeros(nv, bool)
+for i in range(nv):
+    side = "L" if co[i, 0] > 0 else "R"
+    si, t, d = chain_param(co[i], chain(side))
+    if si + t < 2.3 and d < radius_side(side, si + t) + 0.002: region[i] = True
+region |= paw | behind
+for _ in range(2):
+    for i in range(nv):
+        if not region[i] and nbr[i] and all(region[j] for j in nbr[i]): region[i] = True
+edge = np.array([region[i] and any(not region[j] for j in nbr[i]) for i in range(nv)])
+inner = region & ~edge
+log("relief verts", int(region.sum()), "paw verts", int(paw.sum()))
+
+def uv_of_vertex(vi):
+    for poly in me.polygons:
+        for li, v2 in zip(poly.loop_indices, poly.vertices):
+            if v2 == vi: return me.uv_layers[0].data[li].uv.copy()
+ring = [i for i in range(nv) if not region[i] and any(region[j] for j in nbr[i]) and co[i, 1] < -0.12 and lum_of(cols[i]) > 0.26]
+belly_med = np.median(np.array([cols[i] for i in ring]), axis=0)
+belly_uv = uv_of_vertex(min(ring, key=lambda i: np.linalg.norm(cols[i] - belly_med)))
+paw_ids = np.nonzero(paw)[0]
+paw_uv = uv_of_vertex(int(paw_ids[np.argmin([lum_of(cols[i]) for i in paw_ids])]))
+
+# keep an untouched copy of the body surface as the texture source for the new arms
+src = body.copy(); src.data = body.data.copy(); src.name = "arm_tex_src"; scene.collection.objects.link(src)
+
+# --- the paws: original geometry, cut off the belly, closed at the back ---
+paws = body.copy(); paws.data = body.data.copy(); paws.name = "Paws"; scene.collection.objects.link(paws)
+for g in list(paws.vertex_groups): paws.vertex_groups.remove(g)
+bm = bmesh.new(); bm.from_mesh(paws.data); bm.faces.ensure_lookup_table()
+bmesh.ops.delete(bm, geom=[f for f in bm.faces if not all(pawcore[v.index] for v in f.verts)], context="FACES")
+bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context="VERTS")
+before = set(bm.faces)
+bmesh.ops.holes_fill(bm, edges=[e for e in bm.edges if e.is_boundary], sides=0)
+caps = [f for f in bm.faces if f not in before]
+uvl_b = bm.loops.layers.uv.active
+for f in bmesh.ops.triangulate(bm, faces=caps, quad_method="BEAUTY", ngon_method="BEAUTY")["faces"]:
+    for l in f.loops: l[uvl_b].uv = paw_uv
+bm.to_mesh(paws.data); bm.free()
+log("paw caps", len(caps))
+
+# --- the arms: round clay limbs along the chain (measured radius), fused, smoothed, light ---
+bm = bmesh.new()
+for side in "LR":
+    ch = chain(side)
+    for si in range(3):
+        a_, b_ = ch[si], ch[si + 1]
+        n = max(2, int(np.linalg.norm(b_ - a_) / 0.005))
+        for k in range(n + 1):
+            t = k / n
+            pos = si + t
+            if pos > 2.2: break                      # the clay forearm ends at the wrist, inside the paw
+            r = radius_side(side, pos) * (1 - 0.25 * max(0.0, min(1.0, (pos - 1.9) / 0.3)))   # tapers into the wrist
+            res = bmesh.ops.create_uvsphere(bm, u_segments=16, v_segments=10, radius=r)
+            bmesh.ops.translate(bm, vec=Vector(a_ + (b_ - a_) * t), verts=res["verts"])
+am = bpy.data.meshes.new("Arms"); bm.to_mesh(am); bm.free()
+arms = bpy.data.objects.new("Arms", am); scene.collection.objects.link(arms)
+select_only([arms], arms)
+for mod, kw in (("REMESH", dict(mode="VOXEL", voxel_size=0.004)), ("SMOOTH", dict(factor=0.8, iterations=12)),
+                ("DECIMATE", dict(ratio=0.1))):
+    m = arms.modifiers.new(mod.lower(), mod)
+    for k, v in kw.items(): setattr(m, k, v)
+    bpy.ops.object.modifier_apply(modifier=m.name)
+am = arms.data
+am.uv_layers.new(name="UVMap")
+for p in am.polygons: p.use_smooth = True
+rel = [i for i in np.nonzero(armdom & ~paw & ~behind)[0] if lum_of(cols[i]) > 0.3]
+vuv = {}
+for poly in me.polygons:
+    for li, vi in zip(poly.loop_indices, poly.vertices):
+        if vi not in vuv: vuv[vi] = me.uv_layers[0].data[li].uv.copy()
+arm_med = np.median(np.array([cols[i] for i in rel]), axis=0)
+arm_uv = vuv[min(rel, key=lambda i: np.linalg.norm(cols[i] - arm_med))]
+for l in am.uv_layers[0].data: l.uv = arm_uv          # one even fur tone, like the original arm
+bpy.data.objects.remove(src, do_unlink=True)
+log("arms tris", len(am.polygons), "fur", np.round(arm_med, 3))
+# weights along the chain: upper arm → forearm blend at the elbow, forearm → paw at the wrist
+for nme in arm_names: arms.vertex_groups.new(name=nme)
+for v in am.vertices:
+    side = "L" if v.co.x > 0 else "R"
+    si, t, d = chain_param(np.array(v.co[:]), chain(side))
+    pos = si + t                                     # 0..3 along the chain
+    def blend(x, c, w=0.18): return max(0.0, min(1.0, (x - (c - w)) / (2 * w)))
+    e = blend(pos, 1.0); wr = blend(pos, 2.0, 0.12)
+    for nme, w in ((f"upperArm.{side}", 1 - e), (f"foreArm.{side}", e * (1 - wr)), (f"hand.{side}", e * wr)):
+        if w > 1e-3: arms.vertex_groups[nme].add([v.index], w, "REPLACE")
+for v in paws.data.vertices:
+    side = "L" if v.co.x > 0 else "R"
+    paws.vertex_groups.new(name=f"hand.{side}") if f"hand.{side}" not in paws.vertex_groups else None
+    paws.vertex_groups[f"hand.{side}"].add([v.index], 1.0, "REPLACE")
+
+# --- the body: the relief becomes smooth belly / side, torso weights only ---
+Wt = Wm.copy(); Wt[:, [i for i in range(G) if i not in torso_cols]] = 0
+s_ = Wt.sum(1, keepdims=True)
+ok = (s_[:, 0] > 0.05) & ~region
+Wt[ok] /= s_[ok]
+unknown = ~ok
+P = co.copy()
+deg = np.bincount(E.ravel(), minlength=nv).astype(float)[:, None]
+for it in range(800):
+    accP = np.zeros_like(P); np.add.at(accP, E[:, 0], P[E[:, 1]]); np.add.at(accP, E[:, 1], P[E[:, 0]])
+    accW = np.zeros_like(Wt); np.add.at(accW, E[:, 0], Wt[E[:, 1]]); np.add.at(accW, E[:, 1], Wt[E[:, 0]])
+    P[inner] = accP[inner] / deg[inner]
+    Wt[unknown] = accW[unknown] / deg[unknown]
+hop = np.full(nv, 99); hop[edge] = 0; frontier = list(np.nonzero(edge)[0])
+while frontier:
+    nxt = []
+    for i in frontier:
+        for j in nbr[i]:
+            if inner[j] and hop[j] > hop[i] + 1: hop[j] = hop[i] + 1; nxt.append(j)
+    frontier = nxt
+P[inner] -= orig_n[inner] * (0.003 * np.clip(hop / 2.0, 0, 1))[inner, None]
+log("relief smoothed, max shift", round(float(np.linalg.norm(P - co, axis=1).max()), 4))
+for i in np.nonzero(inner)[0]: me.vertices[i].co = Vector(P[i])
+Wt[Wt < 1e-4] = 0; Wt /= Wt.sum(1, keepdims=True)
+for v in me.vertices:
+    for gi in range(G):
+        g = body.vertex_groups[vg_names[gi]]
+        if Wt[v.index, gi] > 0: g.add([v.index], float(Wt[v.index, gi]), "REPLACE")
+        else: g.remove([v.index])
+uvl = me.uv_layers[0].data
+for p in me.polygons:                              # the paw's dark colour does not stay printed on the belly
+    if any(inner[vi] or paw[vi] or behind[vi] for vi in p.vertices):   # under the arm: plain belly fur
+        for li in p.loop_indices: uvl[li].uv = belly_uv
+me.update()
+for o in (arms, paws):
+    o.data.materials.clear(); o.data.materials.append(mat)
+    for p in o.data.polygons: p.use_smooth = True
+
+
 def rigid(obj, group_by_vertex):
     for v in obj.data.vertices:
         g = group_by_vertex(v)
@@ -300,7 +504,7 @@ def rigid(obj, group_by_vertex):
 
 rigid(lids, lambda v: "lid.L" if v.co.x > 0 else "lid.R")
 rigid(tuft, lambda v: "head")
-for o in (body, lids, tuft):
+for o in (body, arms, paws, lids, tuft):
     m = o.modifiers.new("Armature", "ARMATURE"); m.object = rig
     o.parent = rig
 for n in ("lid.L", "lid.R"): arm.bones[n].use_deform = True
@@ -432,11 +636,11 @@ rig.animation_data.action = actions[0]
 scene.frame_start, scene.frame_end = 0, 90
 
 tris = sum(len(p.vertices) - 2 for p in body.data.polygons)
-log("triangles body", tris, "lids", sum(len(p.vertices) - 2 for p in lids.data.polygons),
+log("triangles body", tris, "arms", sum(len(p.vertices) - 2 for p in arms.data.polygons), "paws", sum(len(p.vertices) - 2 for p in paws.data.polygons), "lids", sum(len(p.vertices) - 2 for p in lids.data.polygons),
     "tuft", sum(len(p.vertices) - 2 for p in tuft.data.polygons))
 
 bpy.ops.wm.save_as_mainfile(filepath=os.path.join(HERE, "Beaver", "beaver_rigged.blend"))
-select_only([rig, body, lids, tuft], rig)
+select_only([rig, body, arms, paws, lids, tuft], rig)
 bpy.ops.export_scene.fbx(
     filepath=OUT_FBX, use_selection=True, object_types={"ARMATURE", "MESH"},
     apply_scale_options="FBX_SCALE_ALL", axis_forward="-Z", axis_up="Y",
