@@ -15,9 +15,11 @@ namespace OneMoreBite.EditorTools
         public const string LilitaPath = "Assets/_Project/Resources/Fonts/LilitaOne-Regular.ttf";
         public const string RoundedPath = "Assets/_Project/Resources/Fonts/RoundedMplus1c-Black.ttf";
 
-        static readonly string[] Fallbacks =
+        // NOTE: Unity reads the family of RoundedMplus1c-Black.ttf as "Rounded Mplus 1c" (the weight "Black" is the style),
+        // so the fallback MUST use that exact name — "Rounded Mplus 1c Black" silently fell through to thin Segoe UI.
+        public static readonly string[] Fallbacks =
         {
-            "Rounded Mplus 1c Black", "Segoe UI Black", "Segoe UI", "Segoe UI Emoji", "Segoe UI Symbol", "Microsoft YaHei", "Arial"
+            "Rounded Mplus 1c", "Segoe UI Black", "Segoe UI Emoji", "Segoe UI Symbol", "Microsoft YaHei", "Segoe UI", "Arial"
         };
 
         void OnPreprocessAsset()
