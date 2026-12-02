@@ -11,6 +11,10 @@ namespace OneMoreBite.Game
     {
         public int version = 1;
         public RoundData round;
+        /// <summary>Running effects (with remaining time) and queued viewer actions with their senders.</summary>
+        public EngineState engine;
+        /// <summary>Ids of already processed events, so a re-delivery after "Продолжить" is still ignored.</summary>
+        public EventDeduper dedupe;
         public Vector3 beaverPos;
         public float beaverYaw;
         public float cameraAngle;

@@ -24,7 +24,18 @@ namespace OneMoreBite.Game
         public float bodyRadius = 0.26f;
         public float biteReach = 0.32f;
 
+        [Header("Jump (Space)")]
+        public float jumpHeight = 0.45f;
+        public float gravity = 16f;
+
         public bool InputEnabled { get; set; }
+        public bool Grounded { get; private set; } = true;
+        /// <summary>Set by the HUD while the mouse is over an on-screen panel, so clicks on it do not bite.</summary>
+        public static bool UiBlocksMouse;
+        float verticalVelocity;
+        /// <summary>Diagnostics: highest point of the last jump and number of jumps.</summary>
+        public float LastJumpPeak { get; private set; }
+        public int JumpCount { get; private set; }
         /// <summary>Fired at the chomp moment of each bite, with the side angle (deg) of the trunk being bitten.</summary>
         public event Action<float> BiteLanded;
 
@@ -58,9 +69,11 @@ namespace OneMoreBite.Game
 
         public void Place(Vector3 pos, float yaw)
         {
+            pos.y = 0f;
             transform.position = pos;
             transform.rotation = Quaternion.Euler(0, yaw, 0);
             velocity = Vector3.zero;
+            verticalVelocity = 0f; Grounded = true;
             biteT = -1f; pendingBite = false;
             if (view != null) { view.BitePhase = -1f; view.Speed01 = 0f; }
         }
@@ -78,7 +91,7 @@ namespace OneMoreBite.Game
             if (dt <= 0f) return;
 
             Vector2 move = Vector2.zero;
-            bool run = false, pressed = false, held = false;
+            bool run = false, pressed = false, held = false, jump = false;
             if (InputEnabled)
             {
                 var kb = Keyboard.current;
@@ -89,13 +102,24 @@ namespace OneMoreBite.Game
                     if (kb.dKey.isPressed) move.x += 1;
                     if (kb.aKey.isPressed) move.x -= 1;
                     run = kb.leftShiftKey.isPressed || kb.rightShiftKey.isPressed;
+                    jump = kb.spaceKey.wasPressedThisFrame;
                 }
                 var mouse = Mouse.current;
-                if (mouse != null)
+                if (mouse != null && !UiBlocksMouse)
                 {
                     pressed = mouse.leftButton.wasPressedThisFrame;
                     held = mouse.leftButton.isPressed;
                 }
+            }
+
+            // jump (Space): only from the ground and not in the middle of a bite
+            if (jump && Grounded && !IsBiting)
+            {
+                verticalVelocity = Mathf.Sqrt(2f * gravity * jumpHeight);
+                Grounded = false;
+                LastJumpPeak = 0f;
+                JumpCount++;
+                if (view != null) view.OnJump();
             }
             if (move.sqrMagnitude > 1f) move.Normalize();
 
@@ -108,7 +132,21 @@ namespace OneMoreBite.Game
             }
             Vector3 wish = (fwd * move.y + right * move.x) * (run ? runSpeed : walkSpeed);
             if (IsBiting) wish *= 0.35f; // may shuffle along the trunk while chewing
-            velocity = Vector3.MoveTowards(velocity, wish, acceleration * dt);
+            velocity = Vector3.MoveTowards(velocity, wish, acceleration * (Grounded ? 1f : 0.45f) * dt);
+
+            // vertical
+            float y = transform.position.y;
+            if (!Grounded)
+            {
+                verticalVelocity -= gravity * dt;
+                y += verticalVelocity * dt;
+                if (y > LastJumpPeak) LastJumpPeak = y;
+                if (y <= 0f)
+                {
+                    y = 0f; verticalVelocity = 0f; Grounded = true;
+                    if (view != null) view.OnLand();
+                }
+            }
 
             // sub-stepped so a long frame can never tunnel the beaver through the trunk
             var pos = transform.position; pos.y = 0;
@@ -122,6 +160,7 @@ namespace OneMoreBite.Game
                 if (r < minR) pos = (r < 1e-4f ? -fwd : pos / r) * minR;
                 else if (r > arenaRadius) pos = pos / r * arenaRadius;
             }
+            pos.y = y;
             transform.position = pos;
 
             // facing: toward the trunk while biting, otherwise toward movement
@@ -136,7 +175,7 @@ namespace OneMoreBite.Game
 
             // bites
             if (pressed && IsBiting) pendingBite = true;
-            if (!IsBiting && (pressed || pendingBite) && AtTrunk) StartBite();
+            if (!IsBiting && (pressed || pendingBite) && AtTrunk && Grounded) StartBite();
             if (IsBiting)
             {
                 biteT += dt / BiteDuration;
@@ -148,7 +187,7 @@ namespace OneMoreBite.Game
                 if (biteT >= 1f)
                 {
                     biteT = -1f;
-                    if ((held || pendingBite) && AtTrunk && InputEnabled) StartBite();
+                    if ((held || pendingBite) && AtTrunk && Grounded && InputEnabled) StartBite();
                     else pendingBite = false;
                 }
             }

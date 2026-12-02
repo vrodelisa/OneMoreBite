@@ -45,6 +45,28 @@ namespace OneMoreBite.Game
             }
         }
 
+        static Shader transparentShader;
+        static readonly Dictionary<Color32, Material> transparentCache = new Dictionary<Color32, Material>();
+
+        /// <summary>Unique (not shared) transparent material — callers may animate its colour.</summary>
+        public static Material NewTransparent(Color c)
+        {
+            if (transparentShader == null) transparentShader = Resources.Load<Shader>("Shaders/OMB_SimpleTransparent");
+            if (transparentShader == null) transparentShader = Shader.Find("OneMoreBite/SimpleTransparent");
+            var m = new Material(transparentShader) { name = "ProtoTransparent" };
+            m.SetColor("_BaseColor", c);
+            return m;
+        }
+
+        public static Material Transparent(Color c)
+        {
+            Color32 key = c;
+            if (transparentCache.TryGetValue(key, out var m) && m != null) return m;
+            m = NewTransparent(c);
+            transparentCache[key] = m;
+            return m;
+        }
+
         /// <summary>Create a primitive without collider, with a solid proto material.</summary>
         public static GameObject Prim(PrimitiveType type, Transform parent, Vector3 localPos, Vector3 localScale, Color color, string name = null)
         {

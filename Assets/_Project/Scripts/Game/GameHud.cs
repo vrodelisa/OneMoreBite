@@ -76,6 +76,15 @@ namespace OneMoreBite.Game
 
         void Update()
         {
+            // clicks on the test panel must not become bites
+            bool over = false;
+            if (gm != null && gm.TestMode && UnityEngine.InputSystem.Mouse.current != null)
+            {
+                var mp = UnityEngine.InputSystem.Mouse.current.position.ReadValue();
+                over = panelRect.Contains(new Vector2(mp.x, Screen.height - mp.y));
+            }
+            BeaverController.UiBlocksMouse = over;
+
             float dt = Time.unscaledDeltaTime;
             for (int i = 0; i < confetti.Count; i++)
             {
@@ -120,13 +129,14 @@ namespace OneMoreBite.Game
             {
                 case GameState.Menu: DrawMainMenu(); break;
                 case GameState.TreeSelect: DrawTreeSelect(); break;
-                case GameState.Playing: DrawRoundHud(); break;
-                case GameState.Paused: DrawRoundHud(); DrawPause(); break;
+                case GameState.Playing: DrawNickLabels(); DrawRoundHud(); break;
+                case GameState.Paused: DrawNickLabels(); DrawRoundHud(); DrawPause(); break;
                 case GameState.Falling: DrawRoundHud(); break;
                 case GameState.Winner: DrawWinner(); break;
                 case GameState.Stats: DrawStats(); break;
             }
             DrawConfetti();
+            if (gm.TestMode && gm.State != GameState.Paused) DrawTestPanel();
             var note = new GUIStyle(small) { alignment = TextAnchor.LowerRight, fontSize = Mathf.RoundToInt(16 * s) };
             note.normal.textColor = new Color(1, 1, 1, 0.55f);
             GUI.Label(new Rect(0, 0, Screen.width - 12 * s, Screen.height - 8 * s), Loc.Get("proto_note"), note);
@@ -138,7 +148,7 @@ namespace OneMoreBite.Game
 
         void DrawMainMenu()
         {
-            var r = new Rect(80 * s, 120 * s, 560 * s, 640 * s);
+            var r = new Rect(80 * s, 100 * s, 560 * s, 760 * s);
             Plank(r);
             GUI.Label(new Rect(r.x, r.y + 30 * s, r.width, 150 * s), "ONE MORE\nBITE", big);
             float y = r.y + 210 * s;
@@ -148,6 +158,8 @@ namespace OneMoreBite.Game
                 y += 100 * s;
             }
             if (GUI.Button(new Rect(r.x + 70 * s, y, r.width - 140 * s, 80 * s), Loc.Get("play"), button)) gm.OpenTreeSelect();
+            y += 100 * s;
+            if (GUI.Button(new Rect(r.x + 70 * s, y, r.width - 140 * s, 80 * s), Loc.Get("test_gifts"), button)) gm.EnterTestMode();
             y += 100 * s;
             if (GUI.Button(new Rect(r.x + 70 * s, y, r.width - 140 * s, 80 * s), Loc.Get("lang"), button))
                 Loc.Current = Loc.Current == Lang.RU ? Lang.EN : Lang.RU;
@@ -205,6 +217,244 @@ namespace OneMoreBite.Game
                 nextY += 70;
             }
             if (warningActive) DrawWarning(nextY);
+            DrawEventPlaques();
+            if (gm.TestMode)
+            {
+                var badge = new GUIStyle(small) { fontStyle = FontStyle.Bold, fontSize = Mathf.RoundToInt(24 * s) };
+                badge.normal.textColor = new Color(1f, 0.85f, 0.3f);
+                var br = new Rect(20 * s, Screen.height - 70 * s, 520 * s, 50 * s);
+                GUI.color = new Color(0, 0, 0, 0.55f); GUI.DrawTexture(br, white); GUI.color = Color.white;
+                GUI.Label(br, Loc.Get("test_badge"), badge);
+            }
+        }
+
+        // ───────────────────────── viewer effects: nicks and plaques ─────────────────────────
+
+        readonly List<Rect> placed = new List<Rect>();
+
+        /// <summary>Scaled font size that never gets unreadably small in a small Game window.</summary>
+        int Px(float size1080) => Mathf.Max(13, Mathf.RoundToInt(size1080 * s));
+
+        static string Ellipsize(string nick, int maxElements)
+        {
+            if (string.IsNullOrEmpty(nick)) return "";
+            var si = new System.Globalization.StringInfo(nick);
+            if (si.LengthInTextElements <= maxElements) return nick;
+            return si.SubstringByTextElements(0, maxElements - 1) + "…";
+        }
+
+        void DrawNickLabels()
+        {
+            var cam = Camera.main;
+            if (cam == null || gm.Effects == null) return;
+            var st = new GUIStyle(small) { fontStyle = FontStyle.Bold, fontSize = Px(20), wordWrap = false, clipping = TextClipping.Clip };
+            // keep nick tags out of the counter / warning area and stop them piling on top of each other
+            float topLimit = (gm.Round != null && gm.Round.Data.ice > 0 ? 180f : 112f) * s;
+            if (WarningPinned) topLimit += 130f * s;
+            placed.Clear();
+            foreach (var l in gm.Effects.Labels)
+            {
+                var sp = cam.WorldToScreenPoint(l.world);
+                if (sp.z <= 0f) continue;
+                string text = "@" + Ellipsize(l.nick, 22);
+                var size = st.CalcSize(new GUIContent(text));
+                float w = Mathf.Min(size.x + 18 * s, 360 * s), h = Mathf.Max(34 * s, st.fontSize + 10);
+                var r = new Rect(sp.x - w / 2f, Mathf.Max(topLimit, Screen.height - sp.y - h), w, h);
+                for (int guard = 0; guard < 8; guard++)
+                {
+                    bool hit = false;
+                    foreach (var p in placed) if (p.Overlaps(r)) { r.y = p.yMax + 2f; hit = true; break; }
+                    if (!hit) break;
+                }
+                placed.Add(r);
+                GUI.color = new Color(0.18f, 0.10f, 0.05f, 0.75f * l.alpha);
+                GUI.DrawTexture(r, plankDark);
+                GUI.color = new Color(1, 1, 1, l.alpha);
+                GUI.Label(r, text, st);
+                GUI.color = Color.white;
+            }
+        }
+
+        void DrawEventPlaques()
+        {
+            var items = new List<string>();
+            if (gm.Engine != null)
+                foreach (var e in gm.Engine.State.active)
+                {
+                    if (e.kind == ActionKind.Rain) items.Add(Loc.Get("plaque_rain") + " · @" + Ellipsize(e.ev.sender?.nick, 22) + "  −" + e.total);
+                    else if (e.kind == ActionKind.Reconstruct) items.Add(Loc.Get("plaque_reconstruct") + " · @" + Ellipsize(e.ev.sender?.nick, 22) + "  −" + e.total);
+                }
+            foreach (var p in gm.EventPlaques)
+                if (p.kind == ActionKind.Freeze) items.Add(Loc.Get("plaque_freeze") + " · @" + Ellipsize(p.nick, 22) + "  +" + GiftSettings.FreezeAmount);
+            float y = 24 * s;
+            var st = new GUIStyle(small) { fontStyle = FontStyle.Bold, fontSize = Mathf.RoundToInt(22 * s), alignment = TextAnchor.MiddleLeft, wordWrap = false, clipping = TextClipping.Clip, padding = new RectOffset(Mathf.RoundToInt(16 * s), 8, 0, 0) };
+            foreach (var t in items)
+            {
+                var r = new Rect(24 * s, y, 470 * s, 46 * s);
+                Plank(r);
+                GUI.Label(r, t, st);
+                y += 54 * s;
+            }
+        }
+
+        // ───────────────────────── test panel (simulator) ─────────────────────────
+
+        static readonly (string id, string nick)[] SampleViewers =
+        {
+            ("tv-01", "ёжик"), ("tv-02", "зайчик"), ("tv-03", "бегемот_из_леса"), ("tv-04", "енот"), ("tv-05", "лисичка"),
+            ("tv-06", "Ада Лавлейс 🌸✨"), ("tv-07", "очень_длинный_ник_зрителя_который_точно_не_помещается_в_одну_строку_2026"),
+            ("tv-08", "sun ☀"), ("tv-09", "李小龙"), ("tv-10", "Ωmega_Δelta"),
+        };
+        int viewerIndex;
+        bool asStreamer;
+        string amountText = "10", percentText = "10", rainText = "50", reconstructText = "250";
+        ViewerEvent lastTestEvent;
+        Vector2 panelScroll;
+        Rect panelRect;
+        int testCounter;
+
+        public static string StreamerNick
+        {
+            get => PlayerPrefs.GetString("omb_streamer_nick", "Лиза");
+            set { PlayerPrefs.SetString("omb_streamer_nick", value); PlayerPrefs.Save(); }
+        }
+
+        Contributor CurrentSender()
+        {
+            if (asStreamer) return new Contributor { kind = ContributorKind.Streamer, viewerId = "streamer", nick = StreamerNick, avatarUrl = "" };
+            var v = SampleViewers[viewerIndex];
+            return Contributor.Viewer(v.id, v.nick, "");
+        }
+
+        ViewerEvent NewTestEvent(ActionKind k, Contributor sender, int value = 0) => new ViewerEvent
+        {
+            eventId = "test-" + System.DateTime.Now.Ticks + "-" + (++testCounter),
+            action = k,
+            sender = sender,
+            value = value,
+            isTest = true,
+        };
+
+        void Send(ActionKind k, int value = 0)
+        {
+            lastTestEvent = NewTestEvent(k, CurrentSender(), value);
+            gm.ReceiveEvent(lastTestEvent);
+        }
+
+        static int ParseInt(string t, int fallback) => int.TryParse(t, out var v) && v > 0 ? v : fallback;
+
+        void DrawTestPanel()
+        {
+            float w = 470 * s;
+            panelRect = new Rect(Screen.width - w - 12 * s, 12 * s, w, Screen.height - 24 * s);
+            GUI.color = new Color(1, 1, 1, 0.96f);
+            Plank(panelRect, plankDark);
+            GUI.color = Color.white;
+
+            var h = new GUIStyle(small) { fontStyle = FontStyle.Bold, fontSize = Px(22), alignment = TextAnchor.MiddleLeft, wordWrap = true };
+            var t = new GUIStyle(small) { fontSize = Px(17), alignment = TextAnchor.MiddleLeft, wordWrap = true };
+            var b = new GUIStyle(button) { fontSize = Px(18), wordWrap = true, padding = new RectOffset(4, 4, 2, 2) };
+            var tf = new GUIStyle(GUI.skin.textField) { fontSize = Px(18), alignment = TextAnchor.MiddleCenter };
+            float bh = Mathf.Max(40 * s, b.fontSize * 2.4f);
+
+            GUILayout.BeginArea(new Rect(panelRect.x + 12 * s, panelRect.y + 10 * s, panelRect.width - 24 * s, panelRect.height - 20 * s));
+            panelScroll = GUILayout.BeginScrollView(panelScroll);
+            GUILayout.Label(Loc.Get("test_title"), h);
+
+            // sender
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("<", b, GUILayout.Width(44 * s), GUILayout.Height(bh))) { asStreamer = false; viewerIndex = (viewerIndex + SampleViewers.Length - 1) % SampleViewers.Length; }
+            GUILayout.Label((asStreamer ? "Лиза (ручная команда): @" + StreamerNick : "@" + Ellipsize(SampleViewers[viewerIndex].nick, 26)), t, GUILayout.Height(bh));
+            if (GUILayout.Button(">", b, GUILayout.Width(44 * s), GUILayout.Height(bh))) { asStreamer = false; viewerIndex = (viewerIndex + 1) % SampleViewers.Length; }
+            GUILayout.EndHorizontal();
+            asStreamer = GUILayout.Toggle(asStreamer, " " + Loc.Get("test_as_streamer"), t);
+
+            // gifts
+            GUILayout.Label(Loc.Get("test_gifts_header"), h);
+            Row(b, bh, ("Топор (follow)", () => Send(ActionKind.Axe)), ("Дятел", () => Send(ActionKind.Woodpecker)));
+            Row(b, bh, ("Бензопила", () => Send(ActionKind.Chainsaw)), ("Помощник", () => Send(ActionKind.Helper)));
+            Row(b, bh, ("Заморозка +50", () => Send(ActionKind.Freeze)), ("Полный рестарт", () => Send(ActionKind.FullRestart)));
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("Дождь −", b, GUILayout.Height(bh))) Send(ActionKind.Rain, ParseInt(rainText, 50));
+            rainText = GUILayout.TextField(rainText, 5, tf, GUILayout.Width(70 * s), GUILayout.Height(bh));
+            if (GUILayout.Button("Ремонт −", b, GUILayout.Height(bh))) Send(ActionKind.Reconstruct, ParseInt(reconstructText, 250));
+            reconstructText = GUILayout.TextField(reconstructText, 5, tf, GUILayout.Width(70 * s), GUILayout.Height(bh));
+            GUILayout.EndHorizontal();
+
+            // commands
+            GUILayout.Label(Loc.Get("test_commands_header"), h);
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("N =", t, GUILayout.Width(40 * s), GUILayout.Height(bh));
+            amountText = GUILayout.TextField(amountText, 6, tf, GUILayout.Width(80 * s), GUILayout.Height(bh));
+            GUILayout.Label("% =", t, GUILayout.Width(40 * s), GUILayout.Height(bh));
+            percentText = GUILayout.TextField(percentText, 3, tf, GUILayout.Width(70 * s), GUILayout.Height(bh));
+            GUILayout.EndHorizontal();
+            Row(b, bh, ("Сгрызть N", () => Send(ActionKind.DamageAmount, ParseInt(amountText, 10))), ("Сгрызть %", () => Send(ActionKind.DamagePercent, ParseInt(percentText, 10))));
+            Row(b, bh, ("Восстановить N", () => Send(ActionKind.HealAmount, ParseInt(amountText, 10))), ("Восстановить %", () => Send(ActionKind.HealPercent, ParseInt(percentText, 10))));
+            Row(b, bh, ("Сгрызть 100%", () => Send(ActionKind.DamagePercent, 100)), ("Повтор того же события", () => { if (lastTestEvent != null) gm.ReceiveEvent(lastTestEvent.Clone()); }));
+
+            // scenario checks from the concept
+            GUILayout.Label(Loc.Get("test_scenarios_header"), h);
+            Row(b, bh, ("Дятел от двух зрителей", () =>
+            {
+                gm.ReceiveEvent(NewTestEvent(ActionKind.Woodpecker, Contributor.Viewer("tv-01", SampleViewers[0].nick, "")));
+                gm.ReceiveEvent(NewTestEvent(ActionKind.Woodpecker, Contributor.Viewer("tv-02", SampleViewers[1].nick, "")));
+            }), ("2 подписки: 2 зрителя", () =>
+            {
+                gm.ReceiveEvent(NewTestEvent(ActionKind.Axe, Contributor.Viewer("tv-03", SampleViewers[2].nick, "")));
+                gm.ReceiveEvent(NewTestEvent(ActionKind.Axe, Contributor.Viewer("tv-05", SampleViewers[4].nick, "")));
+            }));
+            Row(b, bh, ("18 помощников", () =>
+            {
+                for (int i = 0; i < 18; i++)
+                {
+                    var v = SampleViewers[i % SampleViewers.Length];
+                    gm.ReceiveEvent(NewTestEvent(ActionKind.Helper, Contributor.Viewer(v.id, v.nick, "")));
+                }
+            }), ("Очередь: 6 бензопил", () =>
+            {
+                for (int i = 0; i < 6; i++)
+                {
+                    var v = SampleViewers[(i + 3) % SampleViewers.Length];
+                    gm.ReceiveEvent(NewTestEvent(ActionKind.Chainsaw, Contributor.Viewer(v.id, v.nick, "")));
+                }
+            }));
+
+            // durations (persisted setting)
+            GUILayout.Label(Loc.Get("test_durations_header"), h);
+            DurationRow("Дятел", ref gm.Settings.woodpeckerSeconds, t, b, bh);
+            DurationRow("Помощник", ref gm.Settings.helperSeconds, t, b, bh);
+            DurationRow("Бензопила", ref gm.Settings.chainsawSeconds, t, b, bh);
+
+            // status
+            if (gm.Engine != null)
+            {
+                var es = gm.Engine.State;
+                GUILayout.Label($"Работают: {es.active.Count} (помощников {gm.Engine.ActiveCount(ActionKind.Helper)}/15) · в очереди: топоры/дятлы/пилы {es.spatialQueue.Count}, помощники {es.helperQueue.Count}, дождь/ремонт {es.healQueue.Count}", t);
+            }
+            foreach (var line in gm.EventLog) GUILayout.Label(line, t);
+
+            if (GUILayout.Button(Loc.Get("test_exit"), button, GUILayout.Height(56 * s))) gm.ExitTestMode();
+            GUILayout.EndScrollView();
+            GUILayout.EndArea();
+        }
+
+        void Row(GUIStyle b, float bh, params (string label, System.Action act)[] items)
+        {
+            GUILayout.BeginHorizontal();
+            foreach (var it in items)
+                if (GUILayout.Button(it.label, b, GUILayout.Height(bh))) it.act();
+            GUILayout.EndHorizontal();
+        }
+
+        void DurationRow(string label, ref float seconds, GUIStyle t, GUIStyle b, float bh)
+        {
+            GUILayout.BeginHorizontal();
+            GUILayout.Label(label, t, GUILayout.Width(150 * s), GUILayout.Height(bh));
+            if (GUILayout.Button("−", b, GUILayout.Width(50 * s), GUILayout.Height(bh))) { seconds = Mathf.Max(1f, seconds - 1f); gm.SaveSettings(); }
+            GUILayout.Label(seconds.ToString("0") + " с", t, GUILayout.Width(70 * s), GUILayout.Height(bh));
+            if (GUILayout.Button("+", b, GUILayout.Width(50 * s), GUILayout.Height(bh))) { seconds = Mathf.Min(120f, seconds + 1f); gm.SaveSettings(); }
+            GUILayout.EndHorizontal();
         }
 
         void DrawWarning(float pinnedTopY)
@@ -231,11 +481,16 @@ namespace OneMoreBite.Game
             GUI.color = new Color(0, 0, 0, 0.35f);
             GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), white);
             GUI.color = Color.white;
-            var r = C(620, 520, 560);
+            var r = C(620, 620, 560);
             Plank(r);
             GUI.Label(new Rect(r.x, r.y + 20 * s, r.width, 90 * s), Loc.Get("pause"), big);
             float y = r.y + 140 * s;
             if (GUI.Button(new Rect(r.x + 80 * s, y, r.width - 160 * s, 80 * s), Loc.Get("resume"), button)) gm.Resume();
+            y += 100 * s;
+            if (GUI.Button(new Rect(r.x + 80 * s, y, r.width - 160 * s, 80 * s), gm.TestMode ? Loc.Get("test_exit") : Loc.Get("test_gifts"), button))
+            {
+                if (gm.TestMode) { gm.Resume(); gm.ExitTestMode(); } else gm.EnterTestMode();
+            }
             y += 100 * s;
             if (GUI.Button(new Rect(r.x + 80 * s, y, r.width - 160 * s, 80 * s), Loc.Get("start_over"), button)) gm.RestartCurrentTree();
             y += 100 * s;

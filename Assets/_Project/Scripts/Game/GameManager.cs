@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.Generic;
 using OneMoreBite.Core;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -7,10 +8,20 @@ namespace OneMoreBite.Game
 {
     public enum GameState { Menu, TreeSelect, Playing, Paused, Falling, Winner, Stats }
 
+    public enum ReceiveResult
+    {
+        Accepted,
+        Duplicate,          // same event id delivered again → ignored
+        NoActiveRound,      // menu / tree select / falling / winner / stats → annulled
+        Paused,             // during pause → annulled
+        TestModeMismatch,   // real event while testing, or test event outside the test mode
+    }
+
     /// <summary>
     /// Bootstraps the scene and runs the round flow:
     /// menu → playing ⇄ pause → falling → winner plaque → stats → repeat / choose tree.
-    /// All damage goes through <see cref="RoundLogic"/>.
+    /// All damage and healing go through <see cref="RoundLogic"/>; all viewer actions through
+    /// <see cref="ReceiveEvent"/> → <see cref="EffectEngine"/>.
     /// </summary>
     public class GameManager : MonoBehaviour
     {
@@ -18,27 +29,45 @@ namespace OneMoreBite.Game
 
         public GameState State { get; private set; } = GameState.Menu;
         public RoundLogic Round { get; private set; }
+        public EffectEngine Engine { get; private set; }
         public TreeView Tree { get; private set; }
         public BeaverController Beaver { get; private set; }
         public OrbitCamera Cam { get; private set; }
         public GameHud Hud { get; private set; }
+        public EffectViews Effects { get; private set; }
+        public IceView Ice { get; private set; }
+        public GiftSettings Settings { get; private set; }
+        public EventDeduper Deduper { get; private set; } = new EventDeduper();
+
+        /// <summary>Sandbox: test events only; nothing is saved; leaving restores the previous round.</summary>
+        public bool TestMode { get; private set; }
+        string testSnapshotJson;
+        bool testStartedFromMenu;
 
         const float AutosaveInterval = 5f;
         float autosaveTimer;
         ParticleSystem chips;
         readonly System.Random rng = new System.Random();
 
+        /// <summary>Last results of incoming events (newest first) — shown in the test panel.</summary>
+        public readonly List<string> EventLog = new List<string>();
+        /// <summary>Short-lived plaques for rain / reconstruct / freeze (nick of THAT event's sender).</summary>
+        public readonly List<(ActionKind kind, string nick, float until)> EventPlaques = new List<(ActionKind, string, float)>();
+
         void Awake()
         {
             if (Instance != null && Instance != this) { Destroy(gameObject); return; }
             Instance = this;
             Application.targetFrameRate = 60;
+            Settings = GiftSettingsStore.Load();
 
             var env = new GameObject("Environment").AddComponent<BirchEnvironment>();
             env.Build();
 
             Tree = new GameObject("Tree").AddComponent<TreeView>();
             Tree.Build(TreeId.Birch);
+            Ice = new GameObject("Ice").AddComponent<IceView>();
+            Ice.Build(Tree.TrunkRadius, 3.9f);
 
             var camGo = Camera.main != null ? Camera.main.gameObject : new GameObject("Main Camera", typeof(Camera));
             camGo.tag = "MainCamera";
@@ -59,6 +88,7 @@ namespace OneMoreBite.Game
             Cam.beaver = beaverGo.transform;
 
             chips = CreateChips();
+            Effects = gameObject.AddComponent<EffectViews>();
             Hud = gameObject.AddComponent<GameHud>();
 
             Beaver.Place(new Vector3(0, 0, -2.2f), 0f);
@@ -74,12 +104,16 @@ namespace OneMoreBite.Game
 
         public void EnterMenu()
         {
+            if (TestMode) ExitTestMode(); // back to the real round first (or to the menu if the test began there)
+            if (State == GameState.Menu) return;
             if (State == GameState.Playing || State == GameState.Paused) SaveNow();
             Time.timeScale = 1f;
             State = GameState.Menu;
             Beaver.InputEnabled = false;
             Beaver.StopAll();
             Cam.mode = OrbitCamera.Mode.Menu;
+            Engine = null;           // events in the menu are annulled; the saved queue stays in the save file
+            Effects.Clear();
             Hud.ResetRoundUi();
         }
 
@@ -90,23 +124,34 @@ namespace OneMoreBite.Game
             StopAllCoroutines();
             Time.timeScale = 1f;
             Round = new RoundLogic(RoundLogic.NewRound(tree, rng), rng);
+            Engine = new EffectEngine(new EngineState(), Round, Settings, rng);
+            Effects.Clear();
+            EventPlaques.Clear();
             Tree.Build(tree);
             Tree.UpdateDamage(Round.Data);
+            Ice.Build(Tree.TrunkRadius, 3.9f);
             Beaver.Place(new Vector3(0, 0, -1.6f), 0f);
             Hud.ResetRoundUi();
             EnterPlaying(snapCamera: true);
             SaveNow();
         }
 
-        public bool ContinueSaved()
+        public bool ContinueSaved() => RestoreFrom(SaveSystem.Load());
+
+        bool RestoreFrom(SaveData s)
         {
-            var s = SaveSystem.Load();
             if (s == null || s.round == null || s.round.fallen) return false;
             StopAllCoroutines();
             Time.timeScale = 1f;
             Round = new RoundLogic(s.round, rng);
+            Engine = new EffectEngine(s.engine ?? new EngineState(), Round, Settings, rng);
+            if (s.dedupe != null) foreach (var id in s.dedupe.ids) Deduper.TryAdd(id);
+            Effects.Clear();
+            EventPlaques.Clear();
             Tree.Build(s.round.tree);
             Tree.UpdateDamage(Round.Data);
+            Ice.Build(Tree.TrunkRadius, 3.9f);
+            Ice.SetIce(Round.Data.ice, instant: true);
             Beaver.Place(s.beaverPos, s.beaverYaw);
             Hud.ResetRoundUi();
             if (Round.Data.warned) Hud.ShowWarning(pinnedImmediately: true);
@@ -147,7 +192,163 @@ namespace OneMoreBite.Game
 
         public void WinnerContinue()
         {
-            if (State == GameState.Winner) State = GameState.Stats;
+            if (State != GameState.Winner) return;
+            if (TestMode) { ExitTestMode(); return; } // a test fall never reaches stats / tops
+            State = GameState.Stats;
+        }
+
+        // ───────────────────────── test mode ─────────────────────────
+
+        public void EnterTestMode()
+        {
+            if (TestMode) return;
+            if (State == GameState.Paused) Resume();
+            if (State == GameState.Playing)
+            {
+                testSnapshotJson = JsonUtility.ToJson(CreateSaveData());
+                testStartedFromMenu = false;
+                SaveNow();                       // make sure the real slot holds the state before the test
+                SaveSystem.Suspended = true;
+                TestMode = true;
+            }
+            else
+            {
+                testSnapshotJson = null;
+                testStartedFromMenu = true;
+                SaveSystem.Suspended = true;
+                TestMode = true;
+                StartNewRound(TreeId.Birch);     // sandbox tree, not saved
+            }
+            Log("ТЕСТ: начат (сохранение и рейтинги не меняются)");
+        }
+
+        public void ExitTestMode()
+        {
+            if (!TestMode) return;
+            TestMode = false;
+            StopAllCoroutines();
+            Effects.Clear();
+            EventPlaques.Clear();
+            if (!testStartedFromMenu && testSnapshotJson != null)
+            {
+                var snap = JsonUtility.FromJson<SaveData>(testSnapshotJson);
+                RestoreFrom(snap);
+                SaveSystem.Suspended = false;
+                Log("ТЕСТ: завершён, раунд восстановлен");
+            }
+            else
+            {
+                SaveSystem.Suspended = false;
+                Round = null;
+                EnterMenu();
+                Log("ТЕСТ: завершён");
+            }
+            testSnapshotJson = null;
+        }
+
+        // ───────────────────────── viewer events ─────────────────────────
+
+        EngineContext Ctx()
+        {
+            var p = Beaver.transform.position;
+            return new EngineContext
+            {
+                cameraAngleDeg = EffectEngine.Normalize(Cam.AngleDeg),
+                beaverAngleDeg = Beaver.AngleDeg,
+                beaverX = p.x,
+                beaverZ = p.z,
+            };
+        }
+
+        /// <summary>
+        /// The ONLY entry point for gifts / follows / link commands (TikFinity in stage 6, the simulator now).
+        /// Each event keeps its own id, viewer id, nick and avatar all the way to the effect and the winner plaque.
+        /// </summary>
+        public ReceiveResult ReceiveEvent(ViewerEvent ev)
+        {
+            ReceiveResult r;
+            if (!Deduper.TryAdd(ev.eventId)) r = ReceiveResult.Duplicate;
+            else if (ev.isTest != TestMode) r = ReceiveResult.TestModeMismatch;
+            else if (State == GameState.Paused) r = ReceiveResult.Paused;
+            else if (State != GameState.Playing || Round == null || Engine == null || Round.Data.fallen) r = ReceiveResult.NoActiveRound;
+            else
+            {
+                r = ReceiveResult.Accepted;
+                Engine.Accept(ev, Ctx());
+                ProcessNotes();
+            }
+            Log($"{ResultText(r)}: {ViewerEvent.Segment(ev.action)}{(ev.value != 0 ? " " + ev.value : "")} от @{ev.sender?.nick} [{ev.eventId}]");
+            return r;
+        }
+
+        static string ResultText(ReceiveResult r)
+        {
+            switch (r)
+            {
+                case ReceiveResult.Accepted: return "принято";
+                case ReceiveResult.Duplicate: return "ПОВТОР отклонён";
+                case ReceiveResult.NoActiveRound: return "нет раунда, аннулировано";
+                case ReceiveResult.Paused: return "пауза, аннулировано";
+                default: return "не тот режим";
+            }
+        }
+
+        public void Log(string s)
+        {
+            EventLog.Insert(0, s);
+            if (EventLog.Count > 12) EventLog.RemoveAt(EventLog.Count - 1);
+        }
+
+        void ProcessNotes()
+        {
+            if (Engine == null) return;
+            bool damageChanged = false, fell = false, restart = false;
+            foreach (var n in Engine.Notes)
+            {
+                switch (n.kind)
+                {
+                    case NoteKind.Hit:
+                        damageChanged = true;
+                        EmitChips(n.angle, Mathf.Clamp(n.amount * 4, 6, 40));
+                        break;
+                    case NoteKind.FullDamage:
+                        damageChanged = true;
+                        EmitChips(n.angle, 40);
+                        break;
+                    case NoteKind.Healed:
+                        damageChanged = true;
+                        break;
+                    case NoteKind.IceHit:
+                        Ice.Hit();
+                        break;
+                    case NoteKind.IceBroken:
+                        Ice.Shatter();
+                        break;
+                    case NoteKind.Freeze:
+                        EventPlaques.Add((ActionKind.Freeze, n.ev.sender?.nick, Time.time + 3.5f));
+                        break;
+                    case NoteKind.Warned:
+                        Hud.ShowWarning(pinnedImmediately: false);
+                        break;
+                    case NoteKind.WarningReset:
+                        Hud.HideWarning();
+                        break;
+                    case NoteKind.QueueCancelled:
+                        Log($"очередь аннулирована: {n.amount}");
+                        break;
+                    case NoteKind.Fell:
+                        fell = true;
+                        break;
+                    case NoteKind.Restart:
+                        restart = true;
+                        break;
+                }
+            }
+            Engine.ClearNotes();
+            if (damageChanged) Tree.UpdateDamage(Round.Data);
+            Ice.SetIce(Round.Data.ice);
+            if (restart) { RestartCurrentTree(); return; }
+            if (fell) BeginFall();
         }
 
         // ───────────────────────── gameplay ─────────────────────────
@@ -167,9 +368,16 @@ namespace OneMoreBite.Game
 
             if (State == GameState.Playing)
             {
+                if (Engine != null)
+                {
+                    Engine.Settings = Settings;
+                    Engine.Tick(Time.deltaTime, Ctx());
+                    ProcessNotes();
+                }
                 autosaveTimer -= Time.deltaTime;
                 if (autosaveTimer <= 0f) { autosaveTimer = AutosaveInterval; SaveNow(); }
             }
+            EventPlaques.RemoveAll(p => p.until < Time.time);
         }
 
         void OnBeaverBite(float sideAngle)
@@ -178,18 +386,26 @@ namespace OneMoreBite.Game
             ApplyDamage(1, Contributor.Beaver(), sideAngle);
         }
 
-        /// <summary>The single entry point for damage in the scene (bites now, viewer effects in stage 3).</summary>
+        /// <summary>Damage from the main beaver's own bite (viewer effects go through the engine).</summary>
         public HitResult ApplyDamage(int amount, Contributor who, float sideAngle)
         {
             var res = Round.ApplyDamage(amount, who, sideAngle, Beaver.AngleDeg);
             if (res.ignored) return res;
+            if (res.iceDamage > 0) Ice.Hit();
+            if (res.iceBroken) Ice.Shatter();
+            Ice.SetIce(Round.Data.ice);
             if (res.woodDamage > 0)
             {
                 Tree.UpdateDamage(Round.Data);
                 EmitChips(sideAngle, Mathf.Clamp(res.woodDamage * 6, 6, 40));
             }
             if (res.warnedNow) Hud.ShowWarning(pinnedImmediately: false);
-            if (res.fell) BeginFall();
+            if (res.fell)
+            {
+                Engine?.CancelAll();
+                Engine?.ClearNotes();
+                BeginFall();
+            }
             return res;
         }
 
@@ -203,10 +419,11 @@ namespace OneMoreBite.Game
 
         void BeginFall()
         {
+            if (State == GameState.Falling) return;
             State = GameState.Falling;
             Beaver.InputEnabled = false;
             Beaver.StopAll();
-            SaveSystem.Clear(); // finished tree: the unfinished-round slot is cleared
+            SaveSystem.Clear(); // finished tree: the unfinished-round slot is cleared (no-op in test mode)
             Cam.StartFall(Round.Data.fallAngleDeg);
             StartCoroutine(FallSequence());
         }
@@ -223,21 +440,29 @@ namespace OneMoreBite.Game
 
         // ───────────────────────── save ─────────────────────────
 
+        SaveData CreateSaveData() => new SaveData
+        {
+            round = Round.Data,
+            engine = Engine?.State,
+            dedupe = Deduper,
+            beaverPos = Beaver.transform.position,
+            beaverYaw = Beaver.transform.eulerAngles.y,
+            cameraAngle = Cam.AngleDeg,
+            warningPinned = Round.Data.warned,
+        };
+
         public void SaveNow()
         {
             if (Round == null || Round.Data.fallen) return;
             if (State != GameState.Playing && State != GameState.Paused) return;
-            SaveSystem.Write(new SaveData
-            {
-                round = Round.Data,
-                beaverPos = Beaver.transform.position,
-                beaverYaw = Beaver.transform.eulerAngles.y,
-                cameraAngle = Cam.AngleDeg,
-                warningPinned = Round.Data.warned,
-            });
+            SaveSystem.Write(CreateSaveData());
         }
 
-        void OnApplicationQuit() => SaveNow();
+        void OnApplicationQuit()
+        {
+            if (TestMode) return; // the test sandbox is never saved; the real slot already holds the pre-test state
+            SaveNow();
+        }
 
         // ───────────────────────── misc ─────────────────────────
 
@@ -253,6 +478,8 @@ namespace OneMoreBite.Game
                 Screen.SetResolution(1600, 900, FullScreenMode.Windowed);
             }
         }
+
+        public void SaveSettings() => GiftSettingsStore.Save(Settings);
 
         ParticleSystem CreateChips()
         {
@@ -271,7 +498,7 @@ namespace OneMoreBite.Game
             main.startColor = new ParticleSystem.MinMaxGradient(TrunkMesh.WoodLight, TrunkMesh.WoodDeep);
             main.gravityModifier = 1.4f;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
-            main.maxParticles = 500;
+            main.maxParticles = 800;
             var em = ps.emission; em.rateOverTime = 0;
             var shape = ps.shape; shape.shapeType = ParticleSystemShapeType.Cone; shape.angle = 35f; shape.radius = 0.04f;
             var col = ps.collision; col.enabled = true; col.type = ParticleSystemCollisionType.Planes;
@@ -297,7 +524,6 @@ namespace OneMoreBite.Game
 
         // ───────────────────────── debug (used for automated checks, not shown to players) ─────────────────────────
 
-        /// <summary>Apply N beaver bites instantly at the beaver's current side. For verification only.</summary>
         public string DebugCameraInfo()
         {
             var b = Beaver.transform.position; b.y = 0;
@@ -305,9 +531,29 @@ namespace OneMoreBite.Game
             return $"zoom={Cam.Zoom01:F2} target={Cam.ZoomTarget01:F2} camR={new Vector2(c.x, c.z).magnitude:F2} camH={c.y:F2} camToBeaver={Cam.DistanceToBeaver:F2} beaverR={b.magnitude:F2} beaverAngle={Beaver.AngleDeg:F0} camAngle={Mathf.Repeat(Cam.AngleDeg, 360f):F0}";
         }
 
+        /// <summary>Apply N beaver bites instantly at the beaver's current side. For verification only.</summary>
         public void DebugBites(int n)
         {
             for (int i = 0; i < n && State == GameState.Playing; i++) ApplyDamage(1, Contributor.Beaver(), Beaver.AngleDeg);
+        }
+    }
+
+    /// <summary>"Время работы подарков" — persisted between launches, independent of the round save.</summary>
+    public static class GiftSettingsStore
+    {
+        public static GiftSettings Load() => new GiftSettings
+        {
+            woodpeckerSeconds = PlayerPrefs.GetFloat("omb_woodpecker_s", 10f),
+            helperSeconds = PlayerPrefs.GetFloat("omb_helper_s", 10f),
+            chainsawSeconds = PlayerPrefs.GetFloat("omb_chainsaw_s", 5f),
+        };
+
+        public static void Save(GiftSettings s)
+        {
+            PlayerPrefs.SetFloat("omb_woodpecker_s", s.woodpeckerSeconds);
+            PlayerPrefs.SetFloat("omb_helper_s", s.helperSeconds);
+            PlayerPrefs.SetFloat("omb_chainsaw_s", s.chainsawSeconds);
+            PlayerPrefs.Save();
         }
     }
 }

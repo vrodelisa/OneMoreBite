@@ -22,11 +22,20 @@ namespace OneMoreBite.Game
         /// <summary>-1 when not biting, else 0..1 progress through the 1-second bite.</summary>
         public float BitePhase { get; set; } = -1f;
 
+        Transform root;
+        float baseScale = 1f;
+        float squash;          // >0 stretched (take-off), <0 squashed (landing)
+        bool airborne;
+
+        public void OnJump() { airborne = true; squash = 0.18f; }
+        public void OnLand() { airborne = false; squash = -0.22f; }
+
         public void Build(float scale = 1f, Color? furOverride = null, bool tuft = false)
         {
             var fur = furOverride ?? Fur;
-            var root = new GameObject("Visual").transform;
+            root = new GameObject("Visual").transform;
             root.SetParent(transform, false);
+            baseScale = scale;
             root.localScale = Vector3.one * scale;
 
             body = new GameObject("Body").transform; body.SetParent(root, false);
@@ -89,8 +98,19 @@ namespace OneMoreBite.Game
             footL.localPosition = new Vector3(-0.11f, 0.04f + Mathf.Max(0, Mathf.Sin(walkPhase)) * 0.08f * walkAmt, 0.06f + Mathf.Sin(walkPhase) * 0.1f * walkAmt);
             footR.localPosition = new Vector3(0.11f, 0.04f + Mathf.Max(0, -Mathf.Sin(walkPhase)) * 0.08f * walkAmt, 0.06f - Mathf.Sin(walkPhase) * 0.1f * walkAmt);
             float armSwing = BitePhase >= 0f ? -55f : Mathf.Sin(walkPhase) * 25f * walkAmt;
-            armL.localRotation = Quaternion.Euler(armSwing, 0, 0);
-            armR.localRotation = Quaternion.Euler(BitePhase >= 0f ? -55f : -armSwing, 0, 0);
+            if (airborne) armSwing = -70f;
+            armL.localRotation = Quaternion.Euler(armSwing, 0, airborne ? -25f : 0f);
+            armR.localRotation = Quaternion.Euler(BitePhase >= 0f || airborne ? armSwing : -armSwing, 0, airborne ? 25f : 0f);
+            if (airborne)
+            {
+                footL.localPosition = new Vector3(-0.11f, 0.10f, 0.12f);
+                footR.localPosition = new Vector3(0.11f, 0.10f, 0.12f);
+            }
+
+            // jump squash & stretch (volume-preserving), relaxes back smoothly
+            squash = Mathf.Lerp(squash, 0f, dt * 9f);
+            float sy = 1f + squash, sxz = 1f / Mathf.Sqrt(Mathf.Max(0.5f, sy));
+            root.localScale = new Vector3(sxz, sy, sxz) * baseScale;
 
             // tail inertia
             tail.localRotation = Quaternion.Slerp(tail.localRotation, Quaternion.Euler(0, -roll * 1.5f, 0), dt * 6f);

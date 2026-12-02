@@ -41,6 +41,18 @@ namespace OneMoreBite.Game
             { "other_tree",   new[] { "Выбрать другое дерево", "Choose another tree" } },
             { "thaw",         new[] { "До разморозки: {0}", "Bites to thaw: {0}" } },
             { "proto_note",   new[] { "ПРОТОТИП: временные модели и оформление", "PROTOTYPE: temporary models and UI" } },
+            { "test_gifts",   new[] { "Тест подарков", "Test gifts" } },
+            { "test_exit",    new[] { "Выйти из теста", "Leave test" } },
+            { "test_badge",   new[] { "ТЕСТ: сохранение и рейтинги не меняются", "TEST: save and leaderboards untouched" } },
+            { "test_title",   new[] { "Тест подарков (без эфира)", "Gift test (no stream)" } },
+            { "test_as_streamer", new[] { "От имени Лизы (ручная команда)", "As Lisa (manual command)" } },
+            { "test_gifts_header", new[] { "Подарки и follow", "Gifts and follow" } },
+            { "test_commands_header", new[] { "Команды по ссылкам", "Link commands" } },
+            { "test_scenarios_header", new[] { "Проверки из концепции", "Concept checks" } },
+            { "test_durations_header", new[] { "Время работы подарков", "Gift durations" } },
+            { "plaque_rain",  new[] { "Дождь", "Rain" } },
+            { "plaque_reconstruct", new[] { "Ремонт", "Repair" } },
+            { "plaque_freeze", new[] { "Заморозка", "Freeze" } },
         };
 
         public static string Get(string key)
