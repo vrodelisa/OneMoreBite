@@ -17,6 +17,7 @@ namespace OneMoreBite.Core
         DamagePercent = 9,  // damage_percent (of the species' full amount)
         HealAmount = 10,    // heal_amount
         HealPercent = 11,   // heal_percent (of the species' full amount)
+        GiftOnly = 12,      // any gift without a game action — counts only for the donors top
     }
 
     /// <summary>
@@ -57,6 +58,7 @@ namespace OneMoreBite.Core
                 case ActionKind.DamagePercent: return "damage_percent";
                 case ActionKind.HealAmount: return "heal_amount";
                 case ActionKind.HealPercent: return "heal_percent";
+                case ActionKind.GiftOnly: return "gift";
             }
             return k.ToString();
         }

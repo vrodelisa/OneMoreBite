@@ -1,0 +1,59 @@
+/* One More Bite — stream overlays (TEMPORARY wood styling; final art in stage 5).
+   Font stack copied from «Снежный двор»: Lilita One for Latin/digits, Rounded M+ 1c Black for Cyrillic. */
+@font-face{font-family:Lilita;src:url('./fonts/LilitaOne-Regular.ttf') format('truetype');unicode-range:U+0000-00FF,U+2000-206F;font-display:swap}
+@font-face{font-family:Lilita;src:url('./fonts/RoundedMplus1c-Black.ttf') format('truetype');unicode-range:U+0400-052F;font-display:swap}
+
+:root{
+  --font:Lilita,'Segoe UI Black','Segoe UI Emoji','Segoe UI Symbol','Microsoft YaHei',sans-serif;
+  --cream:#fff2d6; --outline:#33251f;
+  --wood-1:#9a5a2c; --wood-2:#7a4320; --wood-3:#5c3016;
+  --row-1:#6b3a1b; --row-2:#55290f;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:transparent;overflow:hidden}
+body{font-family:var(--font);font-synthesis:none;color:var(--cream);padding:62px 48px 48px}
+
+.board{position:relative;width:640px;padding:46px 22px 24px;border-radius:30px;
+  background:
+    repeating-linear-gradient(176deg,rgba(255,255,255,.035) 0 3px,rgba(0,0,0,.035) 3px 9px),
+    linear-gradient(180deg,var(--wood-1),var(--wood-2) 60%,var(--wood-3));
+  box-shadow:inset 0 3px 0 rgba(255,220,170,.25),inset 0 -6px 0 rgba(0,0,0,.25),0 8px 0 #3a1e0c,0 14px 22px rgba(0,0,0,.45)}
+
+.title{position:absolute;left:50%;top:-30px;transform:translateX(-50%);min-width:62%;padding:10px 34px 14px;text-align:center;border-radius:22px;
+  background:linear-gradient(180deg,#b06a35,#8b4b22);
+  box-shadow:inset 0 3px 0 rgba(255,225,180,.35),inset 0 -5px 0 rgba(0,0,0,.25),0 6px 0 #4a260f,0 10px 16px rgba(0,0,0,.35)}
+.title span{display:block;font-size:44px;line-height:1;letter-spacing:.02em;white-space:nowrap;color:#ffecc9}
+
+.title span,.place,.nick,.value{paint-order:stroke fill;-webkit-text-stroke:5px var(--outline);text-shadow:0 .075em 0 #12151cd9}
+
+.rows{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+.row{display:grid;grid-template-columns:54px 66px 1fr auto;align-items:center;column-gap:12px;min-height:72px;padding:6px 18px 6px 14px;border-radius:40px;
+  background:linear-gradient(180deg,var(--row-1),var(--row-2));
+  box-shadow:inset 0 2px 0 rgba(255,210,160,.18),inset 0 -4px 0 rgba(0,0,0,.28),0 3px 0 rgba(0,0,0,.25)}
+/* no fade-in: a capture source that pauses animations must still show fully opaque rows */
+
+.place{font-size:36px;text-align:right}
+.avatar{width:62px;height:62px;border-radius:50%;overflow:hidden;border:4px solid #f3d6a6;box-shadow:0 2px 0 rgba(0,0,0,.35);display:grid;place-items:center}
+.avatar img{width:100%;height:100%;object-fit:cover;display:block}
+.avatar .fallback{font-size:30px;line-height:1;color:#5a3418;-webkit-text-stroke:0;text-shadow:none}
+.avatar.c0{background:#a9d8f2}.avatar.c1{background:#f4b6c4}.avatar.c2{background:#b5e0a4}.avatar.c3{background:#cdbcf0}.avatar.c4{background:#f6d58a}
+
+/* the nick may take two lines; exceptional names scroll smoothly inside their field */
+.nick{font-size:32px;line-height:1.05;min-width:0;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere;word-break:break-word;padding:4px 0}
+.nick.marquee{display:block;white-space:nowrap;-webkit-line-clamp:unset;
+  -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 18px,#000 calc(100% - 18px),transparent 100%);mask-image:linear-gradient(90deg,transparent 0,#000 18px,#000 calc(100% - 18px),transparent 100%)}
+.nick.marquee .track{display:inline-block;animation:marquee var(--dur,12s) linear infinite}
+.nick.marquee .track span{padding-right:2.2em}
+@keyframes marquee{from{transform:translateX(0)}to{transform:translateX(-50%)}}
+
+.value{display:flex;align-items:center;gap:10px;font-size:36px;white-space:nowrap;justify-self:end}
+.value svg{width:38px;height:38px;flex:none;filter:drop-shadow(0 2px 0 rgba(0,0,0,.35))}
+
+/* twigs with leaves that gently sway */
+.twig{position:absolute;width:120px;height:70px;pointer-events:none;transform-origin:10% 80%;animation:sway 4.8s ease-in-out infinite}
+.twig.tl{left:-34px;top:-44px;transform:rotate(-18deg)}
+.twig.br{right:-104px;bottom:-58px;transform:scaleX(-1) rotate(-12deg);animation-delay:-2.1s}
+@keyframes sway{0%,100%{rotate:0deg}50%{rotate:4deg}}
+.leaf{transform-origin:0 50%;animation:leaf 3.6s ease-in-out infinite}
+.leaf.b{animation-delay:-1.2s}.leaf.c{animation-delay:-2.3s}
+@keyframes leaf{0%,100%{rotate:0deg}50%{rotate:-9deg}}

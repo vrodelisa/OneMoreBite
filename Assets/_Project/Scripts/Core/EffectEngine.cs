@@ -124,6 +124,8 @@ namespace OneMoreBite.Core
             stopped = false;
             switch (ev.action)
             {
+                case ActionKind.GiftOnly:
+                    return; // coins only (donors top), no game effect
                 case ActionKind.Axe:
                 case ActionKind.Woodpecker:
                 case ActionKind.Chainsaw:

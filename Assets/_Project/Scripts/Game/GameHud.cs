@@ -192,31 +192,117 @@ namespace OneMoreBite.Game
 
         void Plank(Rect r, Texture2D tex = null) => GUI.DrawTexture(r, tex ?? plank, ScaleMode.StretchToFill);
 
+        bool overlayScreen;
+        bool confirmNewStream;
+        string copiedUrl;
+        float copiedUntil;
+
         void DrawMainMenu()
         {
-            var r = new Rect(80 * s, 100 * s, 560 * s, 760 * s);
+            if (overlayScreen) { DrawOverlayScreen(); return; }
+            var r = new Rect(80 * s, 60 * s, 560 * s, 900 * s);
             Plank(r);
             MixedText.Label(new Rect(r.x, r.y + 30 * s, r.width, 150 * s), "ONE MORE\nBITE", big);
-            float y = r.y + 210 * s;
+            float y = r.y + 200 * s;
+            const float step = 96f, bh = 78f;
             if (SaveSystem.HasSave)
             {
-                if (MixedText.Button(new Rect(r.x + 70 * s, y, r.width - 140 * s, 80 * s), Loc.Get("continue"), button)) gm.ContinueSaved();
-                y += 100 * s;
+                if (MixedText.Button(new Rect(r.x + 70 * s, y, r.width - 140 * s, bh * s), Loc.Get("continue"), button)) gm.ContinueSaved();
+                y += step * s;
             }
-            if (MixedText.Button(new Rect(r.x + 70 * s, y, r.width - 140 * s, 80 * s), Loc.Get("play"), button)) gm.OpenTreeSelect();
-            y += 100 * s;
-            if (MixedText.Button(new Rect(r.x + 70 * s, y, r.width - 140 * s, 80 * s), Loc.Get("test_gifts"), button)) gm.EnterTestMode();
-            y += 100 * s;
-            if (MixedText.Button(new Rect(r.x + 70 * s, y, r.width - 140 * s, 80 * s), Loc.Get("lang"), button))
+            if (MixedText.Button(new Rect(r.x + 70 * s, y, r.width - 140 * s, bh * s), Loc.Get("play"), button)) gm.OpenTreeSelect();
+            y += step * s;
+            if (MixedText.Button(new Rect(r.x + 70 * s, y, r.width - 140 * s, bh * s), Loc.Get("overlays"), button)) { overlayScreen = true; confirmNewStream = false; }
+            y += step * s;
+            if (MixedText.Button(new Rect(r.x + 70 * s, y, r.width - 140 * s, bh * s), Loc.Get("test_gifts"), button)) gm.EnterTestMode();
+            y += step * s;
+            if (MixedText.Button(new Rect(r.x + 70 * s, y, r.width - 140 * s, bh * s), Loc.Get("lang"), button))
+            {
                 Loc.Current = Loc.Current == Lang.RU ? Lang.EN : Lang.RU;
-            y += 100 * s;
-            if (MixedText.Button(new Rect(r.x + 70 * s, y, r.width - 140 * s, 80 * s), Loc.Get("quit"), button))
+                StatsStore.Publish(); // overlay titles follow the game language
+            }
+            y += step * s;
+            if (MixedText.Button(new Rect(r.x + 70 * s, y, r.width - 140 * s, bh * s), Loc.Get("quit"), button))
             {
 #if UNITY_EDITOR
                 UnityEditor.EditorApplication.isPlaying = false;
 #else
                 Application.Quit();
 #endif
+            }
+        }
+
+        /// <summary>«Оверлеи для эфира»: two independent links with copy buttons, live preview, «Новый эфир».</summary>
+        void DrawOverlayScreen()
+        {
+            var r = C(1500, 960, 540);
+            Plank(r);
+            MixedText.Label(new Rect(r.x, r.y + 18 * s, r.width, 70 * s), Loc.Get("overlays"), mid);
+            var srv = gm.Server;
+            var t = new GUIStyle(small) { alignment = TextAnchor.MiddleLeft, fontSize = Px(24), wordWrap = false };
+            var link = new GUIStyle(t) { fontSize = Px(22) };
+            link.normal.textColor = new Color(1f, 0.87f, 0.6f);
+            var b = new GUIStyle(button) { fontSize = Px(24) };
+            float x0 = r.x + 50 * s, w = r.width - 100 * s;
+
+            if (srv == null || !srv.Running)
+            {
+                MixedText.Label(new Rect(x0, r.y + 100 * s, w, 60 * s), Loc.Get("server_error") + " " + srv?.LastError, t);
+            }
+            else
+            {
+                float y = r.y + 100 * s;
+                foreach (var (label, url) in new[] { (Loc.Get("overlay_wins"), srv.WinsUrl), (Loc.Get("overlay_donors"), srv.DonorsUrl) })
+                {
+                    MixedText.Label(new Rect(x0, y, 330 * s, 60 * s), label, t);
+                    var lr = new Rect(x0 + 330 * s, y + 6 * s, w - 330 * s - 300 * s, 48 * s);
+                    GUI.color = new Color(0, 0, 0, 0.35f); GUI.DrawTexture(lr, white); GUI.color = Color.white;
+                    MixedText.Label(new Rect(lr.x + 12 * s, lr.y, lr.width - 12 * s, lr.height), url, link);
+                    bool justCopied = copiedUrl == url && Time.unscaledTime < copiedUntil;
+                    if (MixedText.Button(new Rect(x0 + w - 280 * s, y, 280 * s, 60 * s), justCopied ? Loc.Get("copied") : Loc.Get("copy"), b))
+                    {
+                        GUIUtility.systemCopyBuffer = url;
+                        copiedUrl = url; copiedUntil = Time.unscaledTime + 2f;
+                    }
+                    y += 76 * s;
+                }
+                MixedText.Label(new Rect(x0, y, w, 70 * s), Loc.Get("overlay_hint"), new GUIStyle(t) { fontSize = Px(18), wordWrap = true, alignment = TextAnchor.UpperLeft });
+            }
+
+            // live preview of both tops (what the overlays show right now)
+            float py = r.y + 372 * s, colW = (w - 40 * s) / 2f;
+            DrawTopPreview(new Rect(x0, py, colW, 420 * s), Loc.Get("overlay_wins"), StatsStore.Wins.Top(5), "👑");
+            DrawTopPreview(new Rect(x0 + colW + 40 * s, py, colW, 420 * s), Loc.Get("overlay_donors"), StatsStore.Donors.Top(5), "🪙");
+
+            float by = r.yMax - 120 * s;
+            if (!confirmNewStream)
+            {
+                if (MixedText.Button(new Rect(x0, by, 420 * s, 80 * s), Loc.Get("new_stream"), b)) confirmNewStream = true;
+            }
+            else
+            {
+                MixedText.Label(new Rect(x0, by - 50 * s, w, 44 * s), Loc.Get("new_stream_confirm"), t);
+                if (MixedText.Button(new Rect(x0, by, 300 * s, 80 * s), Loc.Get("yes_reset"), b)) { StatsStore.NewStream(); confirmNewStream = false; gm.Log("Новый эфир: топ дарителей обнулён"); }
+                if (MixedText.Button(new Rect(x0 + 320 * s, by, 240 * s, 80 * s), Loc.Get("no"), b)) confirmNewStream = false;
+            }
+            if (MixedText.Button(new Rect(r.xMax - 330 * s, by, 280 * s, 80 * s), Loc.Get("back"), b)) { overlayScreen = false; confirmNewStream = false; }
+        }
+
+        void DrawTopPreview(Rect r, string title, List<LeaderEntry> top, string icon)
+        {
+            GUI.color = new Color(0, 0, 0, 0.25f); GUI.DrawTexture(r, white); GUI.color = Color.white;
+            var h = new GUIStyle(small) { fontSize = Px(26), alignment = TextAnchor.MiddleCenter };
+            var row = new GUIStyle(small) { fontSize = Px(22), alignment = TextAnchor.MiddleLeft, wordWrap = false, clipping = TextClipping.Clip };
+            var right = new GUIStyle(row) { alignment = TextAnchor.MiddleRight };
+            MixedText.Label(new Rect(r.x, r.y + 6 * s, r.width, 50 * s), title, h);
+            if (top.Count == 0) MixedText.Label(new Rect(r.x, r.y + 80 * s, r.width, 50 * s), Loc.Get("empty_top"), new GUIStyle(h) { fontSize = Px(20) });
+            for (int i = 0; i < top.Count; i++)
+            {
+                var rr = new Rect(r.x + 14 * s, r.y + 66 * s + i * 68 * s, r.width - 28 * s, 60 * s);
+                Plank(rr, plankDark);
+                MixedText.Label(new Rect(rr.x + 14 * s, rr.y, 50 * s, rr.height), (i + 1) + ".", row);
+                MixedText.Label(new Rect(rr.x + 66 * s, rr.y, rr.width - 230 * s, rr.height), "@" + Ellipsize(top[i].nick, 26), row);
+                MixedText.Label(new Rect(rr.xMax - 170 * s, rr.y, 156 * s, rr.height), FormatNumber((int)top[i].value) + " " + icon, right);
             }
         }
 

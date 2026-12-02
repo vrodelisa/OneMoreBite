@@ -60,6 +60,9 @@ namespace OneMoreBite.Game
             Instance = this;
             Application.targetFrameRate = 60;
             Settings = GiftSettingsStore.Load();
+            StatsStore.Load();
+            Server = new LocalServer();
+            Server.Start(LocalServer.Port);
 
             var env = new GameObject("Environment").AddComponent<BirchEnvironment>();
             env.Build();
@@ -97,8 +100,12 @@ namespace OneMoreBite.Game
 
         void OnDestroy()
         {
+            Server?.Stop();
             if (Instance == this) Instance = null;
         }
+
+        /// <summary>Local HTTP server for the overlays (and the TikFinity links in stage 6).</summary>
+        public LocalServer Server { get; private set; }
 
         // ───────────────────────── flow ─────────────────────────
 
@@ -274,10 +281,13 @@ namespace OneMoreBite.Game
             else
             {
                 r = ReceiveResult.Accepted;
+                // coins count for the current stream as soon as the gift is accepted in an active round —
+                // even if its queued action is annulled later by the fall (concept). Test gifts never count.
+                if (!ev.isTest && ev.coins > 0) StatsStore.AddCoins(ev.sender, ev.coins);
                 Engine.Accept(ev, Ctx());
                 ProcessNotes();
             }
-            Log($"{ResultText(r)}: {ViewerEvent.Segment(ev.action)}{(ev.value != 0 ? " " + ev.value : "")} от @{ev.sender?.nick} [{ev.eventId}]");
+            Log($"{ResultText(r)}: {ViewerEvent.Segment(ev.action)}{(ev.value != 0 ? " " + ev.value : "")}{(ev.coins != 0 ? " (" + ev.coins + " мон.)" : "")} от @{ev.sender?.nick} [{ev.eventId}]");
             return r;
         }
 
@@ -424,6 +434,7 @@ namespace OneMoreBite.Game
             Beaver.InputEnabled = false;
             Beaver.StopAll();
             SaveSystem.Clear(); // finished tree: the unfinished-round slot is cleared (no-op in test mode)
+            if (!TestMode) StatsStore.RecordWin(Round.Data.winner); // Beaver is ignored inside; tests never count
             Cam.StartFall(Round.Data.fallAngleDeg);
             StartCoroutine(FallSequence());
         }

@@ -53,6 +53,18 @@ namespace OneMoreBite.Game
             { "plaque_rain",  new[] { "Дождь", "Rain" } },
             { "plaque_reconstruct", new[] { "Ремонт", "Repair" } },
             { "plaque_freeze", new[] { "Заморозка", "Freeze" } },
+            { "overlays",     new[] { "Оверлеи для эфира", "Stream overlays" } },
+            { "overlay_wins", new[] { "Топ побед", "Top wins" } },
+            { "overlay_donors", new[] { "Топ дарителей", "Top gifters" } },
+            { "copy",         new[] { "Скопировать", "Copy" } },
+            { "copied",       new[] { "Скопировано ✓", "Copied ✓" } },
+            { "overlay_hint", new[] { "TikTok LIVE Studio → Добавить источник → Ссылка: вставьте ссылку. Ссылки работают, пока игра открыта.", "TikTok LIVE Studio → Add source → Link: paste the link. Links work while the game is open." } },
+            { "server_error", new[] { "Сервер оверлеев не запустился:", "Overlay server failed to start:" } },
+            { "new_stream",   new[] { "Новый эфир", "New stream" } },
+            { "new_stream_confirm", new[] { "Обнулить топ дарителей? Топ побед и сохранённое дерево не изменятся.", "Reset the top gifters? Wins and the saved tree stay." } },
+            { "yes_reset",    new[] { "Да, обнулить", "Yes, reset" } },
+            { "no",           new[] { "Нет", "No" } },
+            { "empty_top",    new[] { "Пока пусто", "Empty for now" } },
         };
 
         public static string Get(string key)
