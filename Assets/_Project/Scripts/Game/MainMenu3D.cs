@@ -89,7 +89,13 @@ namespace OneMoreBite.Game
             var board = FindChild(sign, "Board");
             if (board != null) boardRenderer = board.GetComponent<Renderer>();
             if (leaves != null && board != null) PinLeaves(leaves, board);
-            if (boardRenderer != null) BuildTitle();
+            if (boardRenderer != null)
+            {
+                // the plank (not the whole model with its leaves) hangs exactly over the column of buttons
+                var off = PlankCentre();
+                sign.localPosition += new Vector3(-off, 0, 0);
+                BuildTitle();
+            }
             var bmf = buttonPrefab.GetComponentInChildren<MeshFilter>();
             buttonSource = bmf.sharedMesh;
             // a one-mesh FBX keeps its axis-conversion rotation on the root itself: bake the whole transform
@@ -131,6 +137,23 @@ namespace OneMoreBite.Game
                 leafNow[i] = p + new Vector3(Mathf.Sin(t * 2.3f + ph), Mathf.Sin(t * 1.9f + ph * 1.3f), Mathf.Sin(t * 2.7f + ph * 0.7f)) * (0.006f * w);
             }
             leavesMesh.vertices = leafNow;
+        }
+
+        /// <summary>Horizontal middle of the plank in the stage's axes: its vertices below the rope rings.</summary>
+        float PlankCentre()
+        {
+            var mesh = boardRenderer.GetComponent<MeshFilter>().sharedMesh;
+            var toStage = stage.worldToLocalMatrix * boardRenderer.transform.localToWorldMatrix;
+            var vs = mesh.vertices;
+            float ymin = float.MaxValue, ymax = float.MinValue;
+            foreach (var v in vs) { float y = toStage.MultiplyPoint3x4(v).y; ymin = Mathf.Min(ymin, y); ymax = Mathf.Max(ymax, y); }
+            float h = ymax - ymin, xmin = float.MaxValue, xmax = float.MinValue;
+            foreach (var v in vs)
+            {
+                var q = toStage.MultiplyPoint3x4(v);
+                if (q.y > ymin + h * 0.12f && q.y < ymin + h * 0.40f) { xmin = Mathf.Min(xmin, q.x); xmax = Mathf.Max(xmax, q.x); }
+            }
+            return xmax > xmin ? (xmin + xmax) * 0.5f : 0f;
         }
 
         /// <summary>«ONE MORE BITE» as a mesh on the board's front face, parented to the sign.</summary>
@@ -274,9 +297,10 @@ namespace OneMoreBite.Game
             // own clock: real time (the menu also runs while the game is paused), fixed steps while recording
             float dt = Time.captureDeltaTime > 0f ? Time.captureDeltaTime : Time.unscaledDeltaTime;
             clock += dt; float t = clock;
-            // gentle swing (two slow waves so it never looks mechanical) and a slight twist on the ropes
-            float roll = Mathf.Sin(t * 1.15f) * 1.6f + Mathf.Sin(t * 0.47f + 1.3f) * 0.7f;
-            float twist = Mathf.Sin(t * 0.8f + 0.4f) * 2.2f;
+            // a calm, small swing (two slow waves so it never looks mechanical) and a slight twist on the ropes:
+            // at most ~0.65° — the plank stays over the buttons, drifting only a few centimetres
+            float roll = Mathf.Sin(t * 1.0f) * 0.45f + Mathf.Sin(t * 0.43f + 1.3f) * 0.2f;
+            float twist = Mathf.Sin(t * 0.7f + 0.4f) * 0.9f;
             signPivot.localRotation = Quaternion.Euler(0, twist, roll);
             StirLeaves(t);
             TitleAngle = -roll;
