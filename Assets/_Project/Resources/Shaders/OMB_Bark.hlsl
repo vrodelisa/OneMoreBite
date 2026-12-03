@@ -27,7 +27,8 @@ float OMB_BarkHeight(float2 m, float4 d)
     float furrow = smoothstep(width, width + 0.07, fx);
     float py = p.y * 0.55 + OMB_Hash(float2(cell, 1.0)) * 7.0;
     float fy = abs(frac(py) - 0.5);
-    float crack = smoothstep(0.43, 0.5, fy) * step(0.35, OMB_Hash(float2(cell, floor(py))));
+    // breaks across a plate are soft and short-lived, never straight hairlines that read as texture seams
+    float crack = smoothstep(0.30, 0.5, fy) * step(0.55, OMB_Hash(float2(cell, floor(py)))) * 0.35;
     float round_ = 1 - pow(fx * 2, 3) * 0.35;                           // plates are rounded across
     float grain = OMB_Noise(m * d.x * 16.0 + 5.3) * 0.6 + OMB_Noise(m * d.x * 37.0 + 1.7) * 0.4;
     float h = (1 - furrow) * (1 - crack * 0.75) * round_;

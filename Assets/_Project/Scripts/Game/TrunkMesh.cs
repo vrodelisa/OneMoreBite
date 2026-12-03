@@ -42,6 +42,8 @@ namespace OneMoreBite.Game
             heights.Sort();
             for (int j = heights.Count - 1; j > 0; j--) if (heights[j] - heights[j - 1] < 0.0004f) heights.RemoveAt(j);
             int rings = heights.Count;
+            float dTop = 0f;
+            foreach (var dd in segDepth) if (dd > dTop) dTop = dd;
             var verts = new List<Vector3>((segs + 1) * rings + segs * 2 + 1);
             var cols = new List<Color>(verts.Capacity);
             var tris = new List<int>(segs * rings * 6 + segs * 6);
@@ -54,11 +56,11 @@ namespace OneMoreBite.Game
                 {
                     int si = i % segs;
                     float a = si / (float)segs * Mathf.PI * 2f;
-                    float cut = shape.Cut(y, segDepth[si], notchY);
+                    float cut = shape.Cut(y, segDepth[si], notchY, a, dTop);
                     float r = Mathf.Max(0.015f, baseR - cut);
                     verts.Add(new Vector3(Mathf.Cos(a) * r, y - yOrigin, Mathf.Sin(a) * r));
                     // colour looks 1.5 mm higher: the ring just under the ledge floor is wood, so the floor is all light wood
-                    float cutC = shape.Ledge ? shape.Cut(y + 0.0015f, segDepth[si], notchY) : cut;
+                    float cutC = shape.Ledge ? shape.Cut(y + 0.0015f, segDepth[si], notchY, a, dTop) : cut;
                     cols.Add(SurfaceColor(barkColor(a, y), cutC, y));
                 }
             }
@@ -83,7 +85,7 @@ namespace OneMoreBite.Game
                 for (int i = 0; i < segs; i++)
                 {
                     float a = i / (float)segs * Mathf.PI * 2f;
-                    float r = Mathf.Max(0.015f, baseR - shape.Cut(y, segDepth[i], notchY));
+                    float r = Mathf.Max(0.015f, baseR - shape.Cut(y, segDepth[i], notchY, a, dTop));
                     verts.Add(new Vector3(Mathf.Cos(a) * r * 0.9f, y - yOrigin, Mathf.Sin(a) * r * 0.9f));
                     var wd = WoodDeep; wd.a = 0f; cols.Add(wd);
                     verts.Add(new Vector3(Mathf.Cos(a) * r, y - yOrigin, Mathf.Sin(a) * r));
@@ -160,40 +162,66 @@ namespace OneMoreBite.Game
     }
 
     /// <summary>
-    /// Shape of the bite notch over the height, for a side chewed <c>d</c> metres deep.
-    /// Bowl (birch, maple): a rounded bowl around the bite height, like a beaver's cut on a thin trunk.
-    /// Ledge (thick trees): the lower trunk stays whole below <see cref="FloorY"/> and its top becomes a flat floor —
-    /// the step the beaver jumps on when the notch gets too deep to reach from the ground; above the floor the cut
-    /// goes straight in (a wall the beaver chews) and closes with a sloping roof, taller as it deepens so the beaver
-    /// standing on the floor fits inside.
+    /// Shape of the bite notch over the height, for a side chewed <c>d</c> metres deep at angle <c>a</c> (radians).
+    /// It starts as a small gnawed mark round the beaver's mouth (<see cref="BiteY"/>) and grows taller with depth;
+    /// its rim is ragged (noise along the edge) and scored by tooth marks, like chewed wood.
+    /// Ledge (thick trees): once the notch is really deep, its lower part flattens into a floor at
+    /// <see cref="FloorY"/> — the surviving lower trunk the beaver jumps on — with the cut going straight in above it.
     /// </summary>
     public sealed class NotchShape
     {
         public bool Ledge;
         public float FloorY = 0.24f;
-        /// <summary>Bowl: half height = 0.10 + BowlK × depth.</summary>
-        public float BowlK = 1.0f;
+        /// <summary>Height of the beaver's mouth when it bites from the ground: the centre of a fresh mark.</summary>
+        public float BiteY = 0.48f;
+        /// <summary>Half height of the mark = (0.05 + BowlK × depth) × ragged edge.</summary>
+        public float BowlK = 1.1f;
 
-        public float Cut(float y, float d, float notchY)
+        static float Ragged(float a, float y, float seed) =>
+            1f + 0.38f * (Mathf.PerlinNoise(a * 2.6f + seed, y * 4.5f + 1.7f) - 0.5f) + 0.16f * (Mathf.PerlinNoise(a * 9f + seed, y * 15f) - 0.5f);
+
+        /// <param name="d">depth on this side</param>
+        /// <param name="dTop">deepest point of the whole notch: sets its height, so the outline is a rounded oval
+        /// (narrow sides are as tall as the middle) instead of narrowing to a point at the top</param>
+        public float Cut(float y, float d, float notchY, float a = 0f, float dTop = -1f)
         {
             if (d <= 0f) return 0f;
-            if (!Ledge)
+            if (dTop < d) dTop = d;
+            float centre = Ledge ? BiteY : notchY;
+            // gnawed mark: a rounded hollow whose rim wanders
+            float half = (0.05f + BowlK * 0.8f * dTop) * Ragged(a, dTop * 3f, 3.1f) * (y > centre ? 1.1f : 0.95f);
+            float t = Mathf.Abs(y - centre) / half;
+            float cut = 0f;
+            if (t < 1f)
             {
-                float halfHeight = 0.10f + BowlK * d;           // deeper notches are taller, like real beaver cuts
-                float t = Mathf.Abs(y - notchY) / halfHeight;
-                if (t >= 1f) return 0f;
                 float p = 1f - t;
-                p = p * (2f - p);                                // rounded bowl
-                return d * p;
+                cut = d * p * (2f - p);
             }
-            if (y < FloorY) return 0f;
-            float top = WallTop(d);
-            if (y <= top) return d;
-            float roof = 0.12f + 0.55f * d;
-            float k = (y - top) / roof;
-            if (k >= 1f) return 0f;
-            float q = 1f - k;
-            return d * q * q * (3f - 2f * q);
+            if (Ledge && y >= FloorY)
+            {
+                // deep enough: the lower half becomes the flat floor, the cut goes straight in above it
+                float s = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.10f, 0.34f, dTop));
+                if (s > 0f)
+                {
+                    // an arch: highest in the middle of the notch, lower towards its sides
+                    float arch = 0.5f + 0.5f * Mathf.Sqrt(Mathf.Clamp01(d / dTop));
+                    float top = FloorY + (WallTop(dTop) - FloorY) * arch * Ragged(a, 7.3f, 11.7f);
+                    float box;
+                    if (y <= top) box = d;
+                    else
+                    {
+                        float roof = (0.12f + 0.55f * dTop) * Ragged(a, 2.1f, 5.5f);
+                        float k = (y - top) / roof;
+                        float q = Mathf.Max(0f, 1f - k);
+                        box = d * q * q * (3f - 2f * q);
+                    }
+                    cut = Mathf.Max(cut, box * s);
+                }
+            }
+            if (cut <= 0f) return 0f;
+            // tooth marks: fine grooves across the chewed surface
+            float tooth = Mathf.Pow(Mathf.Abs(Mathf.Sin(y * 120f + a * 11f + Mathf.PerlinNoise(a * 5f, y * 3f) * 4f)), 6f);
+            return cut * (1f - 0.1f * tooth * Mathf.Clamp01(cut / 0.03f));
         }
 
         /// <summary>Top of the straight wall above the floor (room for the beaver standing on the floor).</summary>

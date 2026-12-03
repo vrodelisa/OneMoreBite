@@ -175,19 +175,42 @@ def blossom_bush(name, size, seed, petal=(250, 196, 214), petal2=(255, 236, 242)
     export([core_o, leaves, flowers], name)
 
 
-def petals(name, seed, count=40, spread=0.5):
+PETAL_OUTLINE = [(0.0, -0.5), (0.16, -0.38), (0.3, -0.12), (0.36, 0.12), (0.32, 0.32), (0.2, 0.46), (0.07, 0.5), (0.0, 0.4),
+                 (-0.07, 0.5), (-0.2, 0.46), (-0.32, 0.32), (-0.36, 0.12), (-0.3, -0.12), (-0.16, -0.38)]
+
+
+def sakura_petal(bm, pos, yaw, size, cup=0.12, tilt=0.0):
+    """One sakura petal: narrow at the base, round at the top with the little notch at its tip, gently cupped."""
+    t = Vector((math.cos(yaw), math.sin(yaw), 0)); b = Vector((-t.y, t.x, 0)); up = Vector((0, 0, 1))
+    p = Vector(pos)
+    ring = []
+    for (x, y) in PETAL_OUTLINE:
+        lift = cup * (abs(x) / 0.36) ** 2 + tilt * (y + 0.5)
+        ring.append(bm.verts.new(p + (b * x + t * y) * size + up * lift * size))
+    c = bm.verts.new(p + t * 0.02 * size + up * 0.01 * size)
+    for k in range(len(ring)):
+        bm.faces.new((c, ring[k], ring[(k + 1) % len(ring)]))
+
+
+def petals(name, seed, count=24, spread=0.6):
+    """Fallen sakura petals: pink, pale pink and soft white, sizes a little different, lying at random."""
     rnd = random.Random(seed)
     bm = bmesh.new()
     for i in range(count):
         a = rnd.uniform(0, 2 * math.pi); d = spread * math.sqrt(rnd.random())
-        flat_leaf(bm, (math.cos(a) * d, math.sin(a) * d, 0.004 + rnd.uniform(0, 0.006)), rnd.uniform(0, 6.3),
-                  0.034 * rnd.uniform(0.7, 1.3), cup=0.3)
+        sakura_petal(bm, (math.cos(a) * d, math.sin(a) * d, 0.004 + rnd.uniform(0, 0.008)), rnd.uniform(0, 6.3),
+                     0.12 * rnd.uniform(0.8, 1.25), cup=rnd.uniform(0.06, 0.18), tilt=rnd.uniform(-0.05, 0.12))
     me = bpy.data.meshes.new(name); bm.to_mesh(me); bm.free()
     o = bpy.data.objects.new(name, me); bpy.context.scene.collection.objects.link(o)
     ca = me.color_attributes.new("Col", "FLOAT_COLOR", "CORNER")
-    for p in me.polygons:
-        c = lin((236, 126, 168)) if rnd.random() < 0.45 else mix(lin((250, 196, 216)), lin((255, 248, 250)), rnd.random())
-        for l in p.loop_indices: ca.data[l].color = (c[0], c[1], c[2], 0.05)
+    per = len(PETAL_OUTLINE)
+    palette = [(238, 132, 172), (246, 172, 200), (252, 208, 224), (255, 240, 244), (250, 224, 232)]
+    cols = [lin(palette[rnd.randrange(len(palette))]) for _ in range(count)]
+    for pidx, poly in enumerate(me.polygons):
+        c = cols[pidx // per]
+        for li in poly.loop_indices:
+            # a deeper pink towards the base of the petal
+            ca.data[li].color = (c[0], c[1], c[2], 0.05)
     export([o], name)
 
 
@@ -358,6 +381,7 @@ reset(); snow_mound("snow_mound", 0.8, 15)
 reset(); blossom_bush("blossom_bush_a", 1.2, 17)
 reset(); blossom_bush("blossom_bush_b", 0.95, 19, petal=(255, 232, 240), petal2=(250, 200, 220))
 reset(); petals("petals_a", 21)
+reset(); petals("petals_b", 22, count=18, spread=0.35)
 reset(); tulip("tulip_pink", (240, 140, 180), 23)
 reset(); tulip("tulip_white", (250, 246, 236), 25, h=0.17)
 reset(); acacia("acacia_a", 8.0, 27)

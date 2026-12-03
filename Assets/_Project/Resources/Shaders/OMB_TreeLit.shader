@@ -19,6 +19,11 @@ Shader "OneMoreBite/TreeLit"
         _FocusFade ("Make way for the beaver", Float) = 0
         _HueShift ("Per-instance colour variation", Range(0,1)) = 0
         _BarkDetail ("Bark relief (ridges/m, stretch, depth, strength)", Vector) = (6, 4, 0.3, 0)
+        _BarkMap ("Bark strip of the lower trunk", 2D) = "white" {}
+        _BarkTop ("Join height", Float) = 1.5
+        _BarkBand ("Strip height", Float) = 1.4
+        _JoinBlend ("Blend into the lower trunk at the join", Float) = 0
+        _JoinU ("Strip around: x = sign, y = offset", Vector) = (1, 0, 0, 0)
     }
     SubShader
     {
@@ -31,6 +36,8 @@ Shader "OneMoreBite/TreeLit"
             half4 _BaseColor;
             half _NormalStrength, _Wrap, _Translucency, _Wind, _FocusFade, _HueShift;
             float4 _BarkDetail;
+            float _BarkTop, _BarkBand, _JoinBlend;
+            float4 _JoinU;
         CBUFFER_END
         float4 _OMB_Focus, _OMB_Focus2;
 
@@ -94,6 +101,7 @@ Shader "OneMoreBite/TreeLit"
 
             TEXTURE2D(_BaseMap);   SAMPLER(sampler_BaseMap);
             TEXTURE2D(_NormalMap); SAMPLER(sampler_NormalMap);
+            TEXTURE2D(_BarkMap);   SAMPLER(sampler_BarkMap);
 
             struct Attributes
             {
@@ -105,7 +113,7 @@ Shader "OneMoreBite/TreeLit"
             {
                 float4 positionCS : SV_POSITION; float3 positionWS : TEXCOORD0; float3 normalWS : TEXCOORD1;
                 float4 tangentWS : TEXCOORD2; float2 uv : TEXCOORD3; half fog : TEXCOORD4; half3 tint : TEXCOORD5;
-                half foliage : TEXCOORD6; float3 pivotWS : TEXCOORD7;
+                half foliage : TEXCOORD6; float3 pivotWS : TEXCOORD7; float3 posOS : TEXCOORD8;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
@@ -128,6 +136,7 @@ Shader "OneMoreBite/TreeLit"
                 o.tint = lerp(1.0.xxx, lerp(half3(0.86, 0.9, 0.82), half3(1.12, 1.06, 0.95), h), _HueShift);
                 o.foliage = saturate(v.color.a);
                 o.pivotWS = pivot;
+                o.posOS = v.positionOS.xyz;
                 return o;
             }
 
@@ -138,10 +147,36 @@ Shader "OneMoreBite/TreeLit"
                 if (fade > 0.001) clip(Dither(i.positionCS.xy) - fade);
 
                 half3 albedo = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv).rgb * _BaseColor.rgb * i.tint;
-                half3 nTS = UnpackNormalScale(SAMPLE_TEXTURE2D(_NormalMap, sampler_NormalMap, i.uv), _NormalStrength);
+                half joinW = 0;
+                if (_JoinBlend > 0.5)
+                {
+                    // the trunk's lowest 45 cm takes on the lower trunk's bark strip (in the model's own space, where
+                    // the strip was baked: z up, angle around z), so bark pattern, scale and colour run on unbroken
+                    float hz = -i.posOS.z;                        // the imported model is z-down in its own space
+                    joinW = (1 - smoothstep(_BarkTop + 0.05, _BarkTop + 0.45, hz)) * (1 - smoothstep(0.02, 0.12, i.foliage));
+                    if (joinW > 0.001)
+                    {
+                        float ang = atan2(i.posOS.y, i.posOS.x);
+                        float u = frac(ang / (2.0 * PI) * _JoinU.x + _JoinU.y);
+                        float u2 = frac(u + 0.5);
+                        float2 du = float2(ddx(u), ddy(u)), du2 = float2(ddx(u2), ddy(u2));
+                        if (dot(du2, du2) < dot(du, du)) du = du2;
+                        float vv = 0.015 + 0.98 * saturate((hz - _BarkTop) / _BarkBand);
+                        float2 dv = float2(ddx(vv), ddy(vv));
+                        half3 strip = SAMPLE_TEXTURE2D_GRAD(_BarkMap, sampler_BarkMap, float2(u, vv), float2(du.x, dv.x), float2(du.y, dv.y)).rgb;
+                        albedo = lerp(albedo, strip * _BaseColor.rgb, joinW);
+                    }
+                }
+                half3 nTS = UnpackNormalScale(SAMPLE_TEXTURE2D(_NormalMap, sampler_NormalMap, i.uv), _NormalStrength * (1 - joinW));
                 float3 nW = normalize(i.normalWS) * (front ? 1 : -1);
                 float3 bitangent = i.tangentWS.w * cross(nW, i.tangentWS.xyz);
                 half3 n = normalize(TransformTangentToWorld(nTS, half3x3(i.tangentWS.xyz, bitangent, nW)));
+                if (joinW > 0.001)
+                {
+                    // shade like the round lower trunk right at the join: no light/dark line along the seam
+                    float3 nCyl = normalize(TransformObjectToWorldDir(float3(i.posOS.x, i.posOS.y, 0)));
+                    n = normalize(lerp(n, nCyl, joinW));
+                }
                 // crisp bark relief on the trunk and the thick branches (cylindrical around the tree's axis)
                 half bark = _BarkDetail.w * (1 - smoothstep(0.03, 0.2, i.foliage)) * (1 - smoothstep(10.0, 18.0, distance(i.positionWS, _WorldSpaceCameraPos)));
                 if (bark > 0.01)

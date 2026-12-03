@@ -20,7 +20,7 @@ namespace OneMoreBite.Core
     [Serializable]
     public class RoundData
     {
-        public const int SideBins = 36; // 10° per bin around the trunk
+        public const int SideBins = 120; // 3° per bin around the trunk: the bite mark sits right at the beaver's mouth
 
         public TreeId tree;
         /// <summary>Net progress in bite equivalents (shown on the top counter). Never below 0.</summary>
@@ -71,9 +71,23 @@ namespace OneMoreBite.Core
         public RoundLogic(RoundData data, Random rng)
         {
             Data = data ?? throw new ArgumentNullException(nameof(data));
-            if (Data.sideDamage == null || Data.sideDamage.Length != RoundData.SideBins) Data.sideDamage = new float[RoundData.SideBins];
+            if (Data.sideDamage == null || Data.sideDamage.Length != RoundData.SideBins) Data.sideDamage = Resample(Data.sideDamage);
             if (Data.contributions == null) Data.contributions = new List<ContributionEntry>();
             this.rng = rng ?? new Random();
+        }
+
+        /// <summary>Older saves kept 36 bins of 10°: spread each one evenly over the finer bins it covers.</summary>
+        static float[] Resample(float[] old)
+        {
+            var bins = new float[RoundData.SideBins];
+            if (old == null || old.Length == 0) return bins;
+            for (int i = 0; i < old.Length; i++)
+            {
+                float a0 = i * 360f / old.Length, a1 = (i + 1) * 360f / old.Length;
+                int b0 = (int)(a0 / (360f / RoundData.SideBins)), b1 = Math.Max(b0 + 1, (int)Math.Ceiling(a1 / (360f / RoundData.SideBins)));
+                for (int b = b0; b < b1 && b < RoundData.SideBins; b++) bins[b] += old[i] / (b1 - b0);
+            }
+            return bins;
         }
 
         public static RoundData NewRound(TreeId tree, Random rng)

@@ -272,19 +272,19 @@ namespace OneMoreBite.Game
             Forest(new[] { (sakura, 0.75f, 0.55f, 0.85f) }, 200, () => Add(R() < 0.5f ? blossomA : blossomB, Matrix4x4.TRS(lastForestSpot, Quaternion.Euler(0, R() * 360f, 0), Vector3.one * (0.9f + R() * 0.7f))));
             Forest(new[] { (leafy, 1f, 0.85f, 1.25f) }, 50, null);
             BushRing(blossomA, blossomB, 30);
-            Grass(9000, 0.9f, Tint("tender_grass", new Color(1.12f, 1.18f, 0.9f)), 34f);
+            Grass(5200, 0.62f, Tint("tender_grass", new Color(1.12f, 1.18f, 0.9f)), 34f);   // short, so the petals show
             // fallen petals, pink and white: a thick carpet at the foot of the sakura, drifts across the glade
             // (patchy, from a noise), thinning towards the forest
-            var petalSet = Kit("Nature/petals_a", foliage, false);
+            var petalSets = new[] { Kit("Nature/petals_a", foliage, false), Kit("Nature/petals_b", foliage, false) };
             float tr = TreeLook.Get(TreeId.Sakura).TrunkRadius;
-            for (int i = 0, placed = 0; i < 40000 && placed < 6500; i++)
+            for (int i = 0, placed = 0; i < 40000 && placed < 2600; i++)
             {
                 float a = R() * Mathf.PI * 2f, d = Mathf.Lerp(tr + 0.05f, 30f, R() * R());
                 float x = Mathf.Cos(a) * d, z = Mathf.Sin(a) * d;
                 float near = Mathf.Clamp01(1f - (d - tr) / 3.2f);
                 float drift = Mathf.SmoothStep(0.35f, 0.75f, Mathf.PerlinNoise(x * 0.18f + 3.3f, z * 0.18f + 8.1f));
                 if (R() > Mathf.Max(near, drift * 0.85f) + 0.06f) continue;
-                Add(petalSet, Matrix4x4.TRS(OnGround(a, d, 0.0f), Quaternion.Euler(0, R() * 360f, 0), Vector3.one * (0.8f + R() * 0.9f)));
+                Add(petalSets[rnd.Next(2)], Matrix4x4.TRS(OnGround(a, d, 0.0f), Quaternion.Euler(0, R() * 360f, 0), Vector3.one * (0.85f + R() * 0.45f)));
                 placed++;
             }
             Scatter(new[] { Kit("Nature/tulip_pink", foliage, false), Kit("Nature/tulip_white", foliage, false), Kit("Glade/flower_daisy", foliage, false) }, 700, 1.6f, 26f, 0.9f, 1.5f, sqrtSpread: true);
@@ -707,14 +707,28 @@ namespace OneMoreBite.Game
             if (petal && petalMesh != null) return petalMesh;
             if (!petal && leafMesh != null) return leafMesh;
             var m = new Mesh { name = petal ? "Petal" : "Leaf" };
-            // a cupped leaf / petal, 1 unit long, centred
-            float w = petal ? 0.6f : 0.75f;
-            // both sides as real triangles (the particle material culls back faces)
-            var top = new List<Vector3> { new Vector3(0, 0, -0.5f), new Vector3(-w * 0.5f, 0.08f, 0), new Vector3(0, 0, 0.5f), new Vector3(w * 0.5f, 0.08f, 0), new Vector3(0, 0.04f, 0) };
+            // petal: narrow base, round top with the notch at its tip (as on the ground); leaf: a pointed maple-ish leaf
+            Vector2[] outline = petal
+                ? new[] { new Vector2(0, -0.5f), new Vector2(0.16f, -0.38f), new Vector2(0.3f, -0.12f), new Vector2(0.36f, 0.12f), new Vector2(0.32f, 0.32f),
+                          new Vector2(0.2f, 0.46f), new Vector2(0.07f, 0.5f), new Vector2(0, 0.4f), new Vector2(-0.07f, 0.5f), new Vector2(-0.2f, 0.46f),
+                          new Vector2(-0.32f, 0.32f), new Vector2(-0.36f, 0.12f), new Vector2(-0.3f, -0.12f), new Vector2(-0.16f, -0.38f) }
+                : new[] { new Vector2(0, -0.5f), new Vector2(0.12f, -0.2f), new Vector2(0.42f, -0.12f), new Vector2(0.26f, 0.06f), new Vector2(0.4f, 0.3f),
+                          new Vector2(0.14f, 0.24f), new Vector2(0, 0.5f), new Vector2(-0.14f, 0.24f), new Vector2(-0.4f, 0.3f), new Vector2(-0.26f, 0.06f),
+                          new Vector2(-0.42f, -0.12f), new Vector2(-0.12f, -0.2f) };
+            var top = new List<Vector3> { new Vector3(0, 0.03f, 0) };
+            foreach (var o in outline) top.Add(new Vector3(o.x, 0.12f * Mathf.Abs(o.x) / 0.4f + 0.04f * o.y, o.y));
             var verts = new List<Vector3>(top); verts.AddRange(top);
+            int n = top.Count;
+            var tris = new List<int>();
+            for (int k = 1; k < n; k++)
+            {
+                int a = k, b = k + 1 < n ? k + 1 : 1;
+                tris.Add(0); tris.Add(a); tris.Add(b);            // front
+                tris.Add(n); tris.Add(n + b); tris.Add(n + a);    // back
+            }
             m.SetVertices(verts);
-            m.SetTriangles(new[] { 0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4, 5, 9, 6, 6, 9, 7, 7, 9, 8, 8, 9, 5 }, 0);
-            var white = new List<Color>(); for (int k = 0; k < 10; k++) white.Add(Color.white);
+            m.SetTriangles(tris, 0);
+            var white = new List<Color>(); for (int k = 0; k < verts.Count; k++) white.Add(Color.white);
             m.SetColors(white);
             m.RecalculateNormals();
             if (petal) petalMesh = m; else leafMesh = m;
@@ -751,7 +765,7 @@ namespace OneMoreBite.Game
             main.duration = 10f;
             main.startLifetime = new ParticleSystem.MinMaxCurve(petals ? 10f : 9f, petals ? 16f : 14f);
             main.startSpeed = new ParticleSystem.MinMaxCurve(0.05f, 0.3f);
-            main.startSize = petals ? new ParticleSystem.MinMaxCurve(0.045f, 0.075f) : new ParticleSystem.MinMaxCurve(0.09f, 0.15f);
+            main.startSize = petals ? new ParticleSystem.MinMaxCurve(0.12f, 0.2f) : new ParticleSystem.MinMaxCurve(0.11f, 0.18f);
             main.startRotation3D = true;
             main.startRotationX = new ParticleSystem.MinMaxCurve(0, Mathf.PI * 2); main.startRotationY = new ParticleSystem.MinMaxCurve(0, Mathf.PI * 2);
             main.startRotationZ = new ParticleSystem.MinMaxCurve(0, Mathf.PI * 2);

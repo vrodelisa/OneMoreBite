@@ -61,11 +61,26 @@ Shader "OneMoreBite/Trunk"
                 return lerp(lerp(hash(i), hash(i + float2(1, 0)), f.x), lerp(hash(i + float2(0, 1)), hash(i + 1), f.x), f.y);
             }
 
-            // the edge between bark and chewed wood, sharp and antialiased per pixel
-            half BarkLeft(half a)
+            // the edge between bark and chewed wood: sharp, antialiased, and torn — it wanders on a
+            // centimetre scale like bark bitten off, not a smooth line (m = metres around, up)
+            half BarkLeft(half a, float2 m)
             {
+                half rag = (vnoise(m * 28.0) - 0.5) * 0.34 + (vnoise(m * 75.0 + 3.7) - 0.5) * 0.16;
+                half thr = 0.5 + rag;
                 half fw = fwidth(a) * 0.75 + 1e-4;
-                return smoothstep(0.5 - fw, 0.5 + fw, a);
+                return smoothstep(thr - fw, thr + fw, a);
+            }
+
+            // freshly chewed wood: fibres along the trunk, the grooves the teeth leave across them, a darker
+            // torn rim next to the bark; returns the wood colour and a bump for the light
+            half3 ChewedWood(half3 baseWood, half a, float2 m, out half groove)
+            {
+                half fibre = vnoise(float2(m.x * 90.0, m.y * 9.0)) * 0.6 + vnoise(float2(m.x * 230.0, m.y * 20.0)) * 0.4;
+                float wob = vnoise(float2(m.x * 6.0, m.y * 3.0)) * 5.0;
+                groove = pow(abs(sin(m.y * 140.0 + wob)), 8.0) * (0.6 + 0.4 * vnoise(m * 17.0));
+                half3 w = baseWood * (0.9 + 0.16 * fibre) * (1 - 0.22 * groove);
+                half rim = 1 - smoothstep(0.12, 0.4, abs(a - 0.5));            // just inside the bark edge
+                return w * lerp(1.0, 0.72, rim * step(a, 0.62));
             }
 
             Varyings vert (Attributes v)
@@ -120,7 +135,7 @@ Shader "OneMoreBite/Trunk"
                 if (dot(du2, du2) < dot(du, du)) du = du2;
                 // Lisa's bark strip stretched once over the whole straight trunk: v = 0 at the model's lowest ring
                 // (seamless join), 1 at the ground — no repeats, no mirror lines, no colour steps
-                float v = saturate((_BarkTop - y) / max(_BarkTop, 0.1));
+                float v = 0.015 + 0.98 * saturate((_BarkTop - y) / max(_BarkTop, 0.1));   // skip the strip's baked edge row
                 float2 dv = float2(ddx(v), ddy(v));
                 float2 uv = float2(u, v);
                 half3 barkTex = SAMPLE_TEXTURE2D_GRAD(_BarkMap, sampler_BarkMap, uv, float2(du.x, dv.x), float2(du.y, dv.y)).rgb;
@@ -137,13 +152,18 @@ Shader "OneMoreBite/Trunk"
                 float3 tWS = normalize(TransformObjectToWorldDir(tOS));
                 float3 bWS = normalize(TransformObjectToWorldDir(float3(0, -1, 0)));
                 half3 nBark = normalize(nTS.x * tWS + nTS.y * bWS + nTS.z * n);
-                half barkLeft = BarkLeft(i.color.a);
-                half3 albedo = lerp(i.color.rgb, barkTex, barkLeft);
-                n = normalize(lerp(n, nBark, barkLeft));
+                float2 mWood = float2(ang * radius, y);
+                half barkLeft = BarkLeft(i.color.a, mWood);
+                half groove;
+                half3 wood = ChewedWood(i.color.rgb, i.color.a, mWood, groove);
+                half3 albedo = lerp(wood, barkTex, barkLeft);
+                n = normalize(lerp(normalize(n + bWS * groove * 0.25), nBark, barkLeft));
             #else
                 half3 bark = Bark(i.posOS, bump);
-                half barkLeftB = BarkLeft(i.color.a);
-                half3 albedo = lerp(i.color.rgb, bark, barkLeftB);
+                float2 mWoodB = float2(atan2(i.posOS.z, i.posOS.x) * length(i.posOS.xz), i.posOS.y + _YOffset);
+                half barkLeftB = BarkLeft(i.color.a, mWoodB);
+                half grooveB;
+                half3 albedo = lerp(ChewedWood(i.color.rgb, i.color.a, mWoodB, grooveB), bark, barkLeftB);
                 // tiny carved feel: darken grooves slightly with the bump value
                 albedo *= 1 - 0.18 * bump * barkLeftB;
             #endif

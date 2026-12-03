@@ -15,7 +15,7 @@ namespace OneMoreBite.Game
     /// </summary>
     public class TreeView : MonoBehaviour
     {
-        public const int Segments = 128;   // around the trunk: the notch edge stays smooth close up
+        public const int Segments = 192;   // around the trunk: a first bite mark is several segments wide even on the baobab
 
         public TreeId Id { get; private set; }
         public TreeLook Look { get; private set; }
@@ -32,6 +32,7 @@ namespace OneMoreBite.Game
         Transform upper, hinge;
         Mesh bottomMesh, topMesh;
         readonly float[] segDepth = new float[Segments];
+        float deepest;
         Func<float, float> radiusAtY;
         Func<float, float, Color> bark;
         public bool IsFalling { get; private set; }
@@ -43,6 +44,7 @@ namespace OneMoreBite.Game
         {
             for (int i = transform.childCount - 1; i >= 0; i--) Destroy(transform.GetChild(i).gameObject);
             Array.Clear(segDepth, 0, segDepth.Length);
+            deepest = 0f;
             IsFalling = false;
             transform.rotation = Quaternion.identity;
 
@@ -64,7 +66,7 @@ namespace OneMoreBite.Game
                 // above the top it tucks a few centimetres into Lisa's model, closing the slivers between the
                 // round lower trunk and the model's (decimated) bottom ring
                 float lt = LowerTop;
-                radiusAtY = y => y > lt ? r * 0.985f : y >= 0.12f ? r : r * (1f + 0.05f * Sq(1f - y / 0.12f));
+                radiusAtY = y => y > lt ? r * 0.995f : y >= 0.12f ? r : r * (1f + 0.05f * Sq(1f - y / 0.12f));
                 bark = (a, y) => Color.white;
             }
 
@@ -209,24 +211,28 @@ namespace OneMoreBite.Game
             m.SetFloat("_Wind", look.Wind);
             m.SetFloat("_FocusFade", 1f);      // the central tree's leaves make way for the beaver (camera → beaver line)
             m.SetVector("_BarkDetail", look.BarkDetail);
+            m.SetTexture("_BarkMap", Resources.Load<Texture2D>("Trees/" + look.Folder + "/bark_albedo"));
+            m.SetFloat("_BarkTop", look.LowerTop);
+            m.SetFloat("_BarkBand", look.BarkBand);
+            m.SetFloat("_JoinBlend", 1f);
+            m.SetVector("_JoinU", new Vector4(-1f, 0.5f, 0f, 0f));       // the import mirrors the model and turns it half round
             crownMats[id] = m;
             return m;
         }
 
-        /// <summary>Angular spread of a bite (degrees): about half a metre of trunk surface, never less than 16°.</summary>
-        /// <summary>Angular spread of a bite: about 0.28 m of trunk surface either side (local to where the beaver
-        /// chews), at most 16° on thin trunks, at least 10° on the baobab so the beaver still fits in the notch.</summary>
-        float SigmaDeg => Mathf.Clamp(0.28f / TrunkRadius * Mathf.Rad2Deg, 10f, 16f);
-
-        /// <summary>Recompute notch depths from the round state and rebuild the two lower meshes.</summary>
+        /// <summary>Recompute notch depths from the round state and rebuild the two lower meshes.
+        /// The mark is as wide as it is deep (about 3.5 cm either side after the first bite, at most ~0.3 m),
+        /// so it grows from a small chip at the beaver's mouth whatever the trunk's thickness.</summary>
         public void UpdateDamage(RoundData d)
         {
             var sp = TreeCatalog.Get(d.tree);
             // early bites must already show light wood, later the notch deepens more slowly
             float frac = Mathf.Pow(Mathf.Clamp01(d.progress / (float)sp.FullAmount), 0.42f);
+            float dmax = TrunkRadius * 0.82f * frac;
+            float sigmaM = Mathf.Clamp(0.035f + 0.6f * dmax, 0.035f, 0.32f);
+            float sigma = Mathf.Max(sigmaM / TrunkRadius * Mathf.Rad2Deg, 1.4f * 360f / Segments);
             var smoothed = new float[Segments];
             float max = 0f;
-            float sigma = SigmaDeg;
             for (int i = 0; i < Segments; i++)
             {
                 float a = i * 360f / Segments;
@@ -237,13 +243,21 @@ namespace OneMoreBite.Game
                     if (w <= 0f) continue;
                     float centre = (b + 0.5f) * 360f / RoundData.SideBins;
                     float diff = Mathf.DeltaAngle(a, centre) / sigma;
+                    if (diff > 4f || diff < -4f) continue;
                     s += w * Mathf.Exp(-0.5f * diff * diff);
                 }
                 smoothed[i] = s;
                 if (s > max) max = s;
             }
             for (int i = 0; i < Segments; i++)
-                segDepth[i] = max <= 0f ? 0f : TrunkRadius * 0.82f * frac * Mathf.Pow(smoothed[i] / max, 0.6f);
+            {
+                float k = max <= 0f ? 0f : smoothed[i] / max;
+                // ragged outline around the trunk (fixed per tree, so it does not flicker as the notch grows)
+                float rag = 0.82f + 0.36f * Mathf.PerlinNoise(i * 0.45f, 7.1f);
+                segDepth[i] = dmax * Mathf.Clamp01(k * rag) * Mathf.Clamp01(k * 4f);
+            }
+            deepest = 0f;
+            foreach (var dd in segDepth) if (dd > deepest) deepest = dd;
             RebuildLower();
         }
 
@@ -251,7 +265,7 @@ namespace OneMoreBite.Game
         {
             // the stump reaches 1.2 cm up into the upper part: no hairline crack along the break line while standing
             TrunkMesh.Build(bottomMesh, 0f, NotchY + 0.012f, 0.015f, radiusAtY, segDepth, NotchY, bark, TrunkMesh.Cap.AtTop, 0f, Shape);
-            float top = Look != null && Look.Folder != null ? LowerTop + 0.06f : LowerTop;
+            float top = Look != null && Look.Folder != null ? LowerTop + 0.08f : LowerTop;
             TrunkMesh.Build(topMesh, NotchY, top, 0.015f, radiusAtY, segDepth, NotchY, bark, TrunkMesh.Cap.AtBottom, NotchY, Shape);
             if (StumpCollider != null)
             {
@@ -272,7 +286,7 @@ namespace OneMoreBite.Game
         public float SurfaceRadius(float angleDeg, float y)
         {
             float baseR = radiusAtY != null ? radiusAtY(Mathf.Max(0f, y)) : TrunkRadius;
-            return baseR - Shape.Cut(y, DepthAt(angleDeg), NotchY);
+            return baseR - Shape.Cut(y, DepthAt(angleDeg), NotchY, Mathf.Repeat(angleDeg, 360f) * Mathf.Deg2Rad, deepest);
         }
 
         /// <summary>World point on the trunk surface at a side angle (for chips / effects).</summary>
