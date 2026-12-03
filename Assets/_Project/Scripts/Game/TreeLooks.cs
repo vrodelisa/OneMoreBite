@@ -34,6 +34,8 @@ namespace OneMoreBite.Game
         public float FallDistance = 13f, FallHeight = 5.5f;
         /// <summary>Wind on the crown (0..1).</summary>
         public float Wind = 0.35f;
+        /// <summary>Crisp bark relief (OMB_Bark.hlsl): ridges per metre around, how long they are, depth, strength.</summary>
+        public Vector4 BarkDetail = new Vector4(6f, 4f, 0.3f, 1f);
 
         static TreeLook[] all;
 
@@ -55,7 +57,19 @@ namespace OneMoreBite.Game
             return t;
         }
 
-        static TreeLook[] Build() => new[]
+        static TreeLook[] Build()
+        {
+            var a = Table();
+            a[1].BarkDetail = new Vector4(6.5f, 3.5f, 0.28f, 1f);    // maple: fine shallow fissures
+            a[2].BarkDetail = new Vector4(5.5f, 2.0f, 0.55f, 1f);    // spruce: scaly plates
+            a[3].BarkDetail = new Vector4(4.5f, 1.6f, 0.45f, 1f);    // sakura: twisted ridges, ring-like bands
+            a[4].BarkDetail = new Vector4(4.5f, 3.5f, 0.45f, 1f);    // oak: deep furrows
+            a[5].BarkDetail = new Vector4(3.5f, 5.0f, 0.45f, 1f);    // willow: long twisted ridges
+            a[6].BarkDetail = new Vector4(3.0f, 1.4f, 0.12f, 0.8f);  // baobab: smooth, faint wrinkles
+            return a;
+        }
+
+        static TreeLook[] Table() => new[]
         {
             Make(TreeId.Birch,  null,     10.0f, 0.34f, 1.15f, false, 13f, 5.5f, 0.40f),
             Make(TreeId.Maple,  "Maple",  11.5f, 0.46f, 1.45f, false, 14.5f, 6.0f, 0.35f),

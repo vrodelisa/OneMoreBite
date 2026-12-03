@@ -23,6 +23,22 @@ def clean(obj, R, H, max_edge=1.0, log=print):
     return len(kill)
 
 
+def fill_holes(obj, log=print):
+    """Closes the small holes decimation leaves in bark and branches (boundary loops of up to 16 edges)."""
+    me = obj.data
+    wind = None
+    if "Col" in me.color_attributes:
+        ca = me.color_attributes["Col"]
+        wind = [ca.data[i].color[3] for i in range(len(me.vertices))] if ca.domain == "POINT" else None
+    bm = bmesh.new(); bm.from_mesh(me)
+    # only bark and thick branches (wind weight ~0): leaves are open sheets and must stay open
+    edges = [e for e in bm.edges if e.is_boundary and (wind is None or max(wind[e.verts[0].index], wind[e.verts[1].index]) < 0.1)]
+    res = bmesh.ops.holes_fill(bm, edges=edges, sides=16)
+    bmesh.ops.triangulate(bm, faces=res["faces"])
+    bm.to_mesh(obj.data); bm.free()
+    log("holes filled:", len(res["faces"]))
+
+
 if __name__ == "__main__" and "--" in sys.argv:
     which = sys.argv[sys.argv.index("--") + 1]
     R, H = TREES_R_H[which]
@@ -30,6 +46,7 @@ if __name__ == "__main__" and "--" in sys.argv:
     out = os.path.abspath(os.path.join(here, "..", "..", "..", "Assets", "_Project", "Resources", "Trees", which.capitalize(), "crown.fbx"))
     crown = bpy.data.objects["Crown"]
     clean(crown, R, H)
+    fill_holes(crown)
     for o in bpy.context.scene.objects: o.select_set(o == crown)
     bpy.context.view_layer.objects.active = crown
     bpy.ops.export_scene.fbx(filepath=out, use_selection=True, object_types={"MESH"}, apply_scale_options="FBX_SCALE_ALL",

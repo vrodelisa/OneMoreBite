@@ -181,12 +181,12 @@ def petals(name, seed, count=40, spread=0.5):
     for i in range(count):
         a = rnd.uniform(0, 2 * math.pi); d = spread * math.sqrt(rnd.random())
         flat_leaf(bm, (math.cos(a) * d, math.sin(a) * d, 0.004 + rnd.uniform(0, 0.006)), rnd.uniform(0, 6.3),
-                  0.022 * rnd.uniform(0.7, 1.2), cup=0.3)
+                  0.034 * rnd.uniform(0.7, 1.3), cup=0.3)
     me = bpy.data.meshes.new(name); bm.to_mesh(me); bm.free()
     o = bpy.data.objects.new(name, me); bpy.context.scene.collection.objects.link(o)
     ca = me.color_attributes.new("Col", "FLOAT_COLOR", "CORNER")
     for p in me.polygons:
-        c = mix(lin((250, 190, 210)), lin((255, 240, 246)), rnd.random())
+        c = lin((236, 126, 168)) if rnd.random() < 0.45 else mix(lin((250, 196, 216)), lin((255, 248, 250)), rnd.random())
         for l in p.loop_indices: ca.data[l].color = (c[0], c[1], c[2], 0.05)
     export([o], name)
 
@@ -297,13 +297,13 @@ def dry_bush(name, size, seed):
 
 
 # ───────────────────────── lake ─────────────────────────
-def lily_pads(name, seed, count=5):
+def lily_pads(name, seed, count=5, flower_p=0.35, petal=(250, 236, 244), heart=(246, 186, 210), r_range=(0.12, 0.22), pad=((58, 110, 46), (96, 150, 64))):
     rnd = random.Random(seed)
     bm = bmesh.new(); fl = bmesh.new()
     for i in range(count):
         a = rnd.uniform(0, 2 * math.pi); d = rnd.uniform(0, 0.5) if i else 0
         c = Vector((math.cos(a) * d, math.sin(a) * d, 0.0))
-        r = rnd.uniform(0.12, 0.22)
+        r = rnd.uniform(*r_range)
         notch = rnd.uniform(0, 2 * math.pi)
         centre = bm.verts.new(c + Vector((0, 0, 0.004)))
         ring = []
@@ -312,13 +312,13 @@ def lily_pads(name, seed, count=5):
             ring.append(bm.verts.new(c + Vector((math.cos(ang), math.sin(ang), 0)) * r))
         for k in range(17): bm.faces.new((centre, ring[k], ring[k + 1]))
         bm.faces.new((centre, ring[17], ring[0])) if False else None
-        if rnd.random() < 0.35:
+        if rnd.random() < flower_p:
             blob(fl, tuple(c + Vector((0, 0, 0.03))), (0.04, 0.04, 0.025), 0.4, i, subdiv=1)
-    pads = finish(name + "_pads", bm, colour_fn=lambda co, n, lo, hi: mix(lin((58, 110, 46)), lin((96, 150, 64)), 0.5 + 0.5 * noise.noise(co * 6)),
+    pads = finish(name + "_pads", bm, colour_fn=lambda co, n, lo, hi: mix(lin(pad[0]), lin(pad[1]), 0.5 + 0.5 * noise.noise(co * 6)),
                   wind_fn=lambda co, lo, hi: 0.05)
     objs = [pads]
     if len(fl.verts):
-        objs.append(finish(name + "_flowers", fl, colour_fn=lambda co, n, lo, hi: mix(lin((250, 236, 244)), lin((246, 186, 210)), max(0, -n.z + 0.3)),
+        objs.append(finish(name + "_flowers", fl, colour_fn=lambda co, n, lo, hi: mix(lin(petal), lin(heart), max(0, -n.z + 0.3)),
                            wind_fn=lambda co, lo, hi: 0.05))
     else:
         fl.free()
@@ -368,5 +368,7 @@ reset(); rock("rock_red_a", 0.5, 35)
 reset(); rock("rock_red_b", 1.1, 37, c1=(132, 92, 72), c2=(180, 136, 106))
 reset(); dry_bush("dry_bush", 0.9, 39)
 reset(); lily_pads("lily_pads", 41)
+reset(); lily_pads("lily_pads_b", 43, count=3, flower_p=0.8, petal=(252, 250, 240), heart=(250, 214, 90), r_range=(0.18, 0.3), pad=((46, 96, 40), (82, 132, 52)))
+reset(); lily_pads("lily_pads_c", 45, count=7, flower_p=0.25, petal=(246, 150, 190), heart=(250, 220, 120), r_range=(0.08, 0.15), pad=((84, 124, 50), (128, 164, 74)))
 cattails()
 log("kit done")

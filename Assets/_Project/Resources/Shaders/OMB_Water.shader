@@ -31,7 +31,8 @@ Shader "OneMoreBite/Water"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             CBUFFER_START(UnityPerMaterial)
                 half4 _Deep, _Shallow, _SkyCol;
-                float _IslandR, _ShoreR;
+                float _IslandR, _ShoreR, _IslandMin;
+                float4 _IslandA, _IslandP, _ShoreA, _ShoreP;
                 half _Alpha;
             CBUFFER_END
             float4 _Ring0, _Ring1, _Ring2, _Ring3;
@@ -76,8 +77,11 @@ Shader "OneMoreBite/Water"
                 float hz = waves(p + float2(0, e), t) + ring(p + float2(0, e), _Ring0) + ring(p + float2(0, e), _Ring1) + ring(p + float2(0, e), _Ring2) + ring(p + float2(0, e), _Ring3);
                 float3 n = normalize(float3(-(hx - h0) / e * 0.08, 1, -(hz - h0) / e * 0.08));
                 float r = length(p);
+                float ang = atan2(p.y, p.x);
+                float islR = max(_IslandMin, _IslandR + dot(_IslandA, sin(float4(ang, 2 * ang, 3 * ang, 5 * ang) + _IslandP)));
+                float shoR = _ShoreR + dot(_ShoreA, sin(float4(ang, 2 * ang, 3 * ang, 5 * ang) + _ShoreP));
                 // shallow near the island and the far shore
-                float shallow = saturate(1 - (r - _IslandR) / 3.0) + saturate(1 - (_ShoreR - r) / 4.0);
+                float shallow = saturate(1 - (r - islR) / 3.0) + saturate(1 - (shoR - r) / 4.0);
                 half3 baseCol = lerp(_Deep.rgb, _Shallow.rgb, saturate(shallow));
                 float3 v = normalize(GetWorldSpaceViewDir(i.positionWS));
                 float fres = pow(1 - saturate(dot(n, v)), 4) * 0.85 + 0.06;
@@ -86,7 +90,7 @@ Shader "OneMoreBite/Water"
                 float spec = pow(saturate(dot(n, h)), 180) * 2.2 * l.shadowAttenuation;
                 half3 col = lerp(baseCol * (0.55 + 0.45 * l.shadowAttenuation) * (l.color * 0.5 + SampleSH(float3(0, 1, 0))), _SkyCol.rgb, fres) + spec * l.color;
                 // foam at the waterline
-                float foam = smoothstep(0.55, 0.0, abs(r - _IslandR - 0.15)) + smoothstep(0.7, 0.0, abs(r - _ShoreR));
+                float foam = smoothstep(0.55, 0.0, abs(r - islR - 0.15)) * 0.8 + smoothstep(0.7, 0.0, abs(r - shoR)) * 0.35;
                 foam *= 0.55 + 0.45 * vnoise(p * 3 + t * 0.6);
                 col = lerp(col, half3(0.92, 0.95, 0.95), saturate(foam) * 0.6 + saturate(abs(rings)) * 0.25);
                 return half4(MixFog(col, i.fog), saturate(_Alpha + fres * 0.1));

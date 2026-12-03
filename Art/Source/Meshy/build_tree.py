@@ -33,10 +33,10 @@ PREVIEW = "preview" in ARGS
 # radius are removed (willow: the curtain must not hide the beaver).
 TREES = {
     "maple":  dict(src="Maple",  height=11.5, radius=0.46, cut=1.45, fork=0.30, tris=180000, far=9000),
-    "spruce": dict(src="Spruce", height=13.0, radius=0.62, cut=1.55, fork=0.55, tris=200000, far=10000, lowest=2.6),
+    "spruce": dict(src="Spruce", height=13.0, radius=0.62, cut=1.55, fork=0.55, tris=200000, far=10000, lowest=(1.85, 1.0, 1e9)),
     "sakura": dict(src="Sakura", height=13.5, radius=0.80, cut=1.65, fork=0.40, tris=200000, far=10000),
-    "oak":    dict(src="Oak",    height=15.0, radius=1.00, cut=1.75, fork=0.30, tris=200000, far=10000),
-    "willow": dict(src="Willow", height=16.0, radius=1.22, cut=1.85, fork=0.32, tris=220000, far=11000, trim=(3.4, 8.5)),
+    "oak":    dict(src="Oak",    height=15.0, radius=1.00, cut=1.75, fork=0.30, tris=240000, far=10000, wood_colour=0.34),
+    "willow": dict(src="Willow", height=16.0, radius=1.22, cut=1.85, fork=0.32, tris=220000, far=11000, lowest=(1.5, 1.5, 8.5)),
     "baobab": dict(src="Baobab", height=17.0, radius=1.60, cut=2.05, fork=0.50, tris=180000, far=9000),
 }
 CFG = TREES[WHICH]
@@ -303,13 +303,21 @@ co[:, :2] = axis + dirs * r_out[:, None]
 set_co(me, co)
 log("trunk straightened and resized")
 
-if "trim" in CFG or "lowest" in CFG:
-    th, tr = CFG.get("trim", (CFG.get("lowest", 0), 1e9))
+if "lowest" in CFG:
+    # the lowest branches (spruce) / hanging strands (willow) end at an uneven height around the tree, low on
+    # some sides and higher on others, so they stay in the picture without walling the beaver in
+    base, amp, tr = CFG["lowest"]
+
+    def floor_at(x, y):
+        a = math.atan2(y, x)
+        n = 0.5 + 0.5 * (0.55 * math.sin(2 * a + 0.7) + 0.3 * math.sin(5 * a + 2.1) + 0.15 * math.sin(9 * a + 4.0))
+        return base + amp * n
+
     bm = bmesh.new(); bm.from_mesh(me)
-    kill = [v for v in bm.verts if v.co.z < th and R * 1.7 < math.hypot(v.co.x, v.co.y) < tr]
+    kill = [v for v in bm.verts if R * 1.7 < math.hypot(v.co.x, v.co.y) < tr and v.co.z < floor_at(v.co.x, v.co.y)]
     bmesh.ops.delete(bm, geom=kill, context="VERTS")
     bm.to_mesh(me); bm.free()
-    log("removed hanging/low branch ends below", th, "m:", len(kill), "verts")
+    log("lowest branches end between", base, "and", base + amp, "m:", len(kill), "verts removed")
 
 # ───────────── 5. bark strip for the game's lower trunk (from the conformed trunk above the cut) ─────────────
 band = min(1.4, (FORK - CUT) * 0.7)
@@ -393,16 +401,34 @@ def trunk_r_at(zq):
 
 def is_core(cen):
     d = np.linalg.norm(cen[:, :2] - axis_at(cen[:, 2]), axis=1)
-    return (d < trunk_r_at(cen[:, 2]) * 1.7) & (cen[:, 2] < FORK * 1.2)
+    core = (d < trunk_r_at(cen[:, 2]) * 1.7) & (cen[:, 2] < FORK * 1.2)
+    if "wood_colour" in CFG:
+        # every branch is "wood" too (brown in Lisa's texture, the leaves are green): decimated apart from the
+        # leaves with its own share of the budget, so branches keep their round shape instead of turning into fins
+        me_ = low.data
+        n = len(me_.polygons)
+        ls = np.empty(n, dtype=np.int64); me_.polygons.foreach_get("loop_start", ls)
+        uv = np.empty(len(me_.loops) * 2, dtype=np.float32); me_.uv_layers.active.data.foreach_get("uv", uv); uv = uv.reshape(-1, 2)
+        img = next(nd.image for nd in hmat.node_tree.nodes if nd.type == "TEX_IMAGE" and nd.image and nd.image.size[0] > 0
+                   and not any(k in nd.image.name.lower() for k in ("normal", "metal", "rough")))
+        W, Hh = img.size
+        px = np.array(img.pixels[:], dtype=np.float32).reshape(Hh, W, 4)
+        f_uv = uv[ls]
+        c = px[np.clip((f_uv[:, 1] * Hh).astype(int), 0, Hh - 1), np.clip((f_uv[:, 0] * W).astype(int), 0, W - 1), :3]
+        wood = ~((c[:, 1] > c[:, 0] * 1.02) & (c[:, 1] > c[:, 2] * 1.15))
+        log("   wood faces by colour:", int(wood.sum()), "of", n)
+        core = core | wood
+    return core
 
 
 low = high.copy(); low.data = high.data.copy(); low.name = "Crown"
 sc.collection.objects.link(low)
-decimate(low, CFG["tris"] // (3 if PREVIEW else 1), core_fn=is_core)
+decimate(low, CFG["tris"] // (3 if PREVIEW else 1), core_fn=is_core, core_share=CFG.get("wood_colour", 0.14))
 snap_ring(low, 3e-3)
 sys.path.insert(0, HERE)
 from clean_crown import clean
 clean(low, R, H, log=log)
+
 # the light crown keeps the original UV layout, so it wears Lisa's own Meshy textures unchanged
 # (a new unwrap of ~100k leaf triangles leaves each leaf a few pixels of texture)
 for f in os.listdir(src_dir):
@@ -420,6 +446,8 @@ w = np.clip(w * 1.5, 0, 1)
 attr = m.color_attributes.new("Col", "FLOAT_COLOR", "POINT")
 cols = np.ones((len(m.vertices), 4), dtype=np.float32); cols[:, 3] = w
 attr.data.foreach_set("color", cols.ravel())
+from clean_crown import fill_holes
+fill_holes(low, log=log)
 export(low, os.path.join(OUT, "crown.fbx"))
 
 # working file with the light models (no 8M-triangle original inside)

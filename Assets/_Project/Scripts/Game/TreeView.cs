@@ -15,7 +15,7 @@ namespace OneMoreBite.Game
     /// </summary>
     public class TreeView : MonoBehaviour
     {
-        public const int Segments = 64;
+        public const int Segments = 128;   // around the trunk: the notch edge stays smooth close up
 
         public TreeId Id { get; private set; }
         public TreeLook Look { get; private set; }
@@ -113,7 +113,8 @@ namespace OneMoreBite.Game
             if (normal != null) m.SetTexture("_BarkNormal", normal);
             m.SetFloat("_BarkTop", LowerTop);
             m.SetFloat("_BarkBand", Look.BarkBand);
-            m.SetFloat("_BarkFlipU", 1f);                 // the FBX axis conversion mirrors the strip around the trunk
+            m.SetFloat("_BarkFlipU", 1f);
+            m.SetVector("_BarkDetail", Look.BarkDetail);                 // the FBX axis conversion mirrors the strip around the trunk
             m.EnableKeyword("_BARK_TEXTURE");
             trunkMats[Id] = m;
             return m;
@@ -163,6 +164,39 @@ namespace OneMoreBite.Game
                 if (any) b.Encapsulate(r.bounds); else { b = r.bounds; any = true; }
             }
             crownHalfWidth = any ? Mathf.Max(b.extents.x, b.extents.z) : 3f;
+            MeasureModelTrunk(go);
+        }
+
+        /// <summary>Per 0.25 m of height: how far the model's trunk / thick branches (low wind weight) reach from the
+        /// axis — the camera keeps outside it (the model is a shell: inside it the tree would look hollow).</summary>
+        readonly float[] trunkReach = new float[80];
+
+        void MeasureModelTrunk(GameObject crown)
+        {
+            Array.Clear(trunkReach, 0, trunkReach.Length);
+            var mf = crown.GetComponentInChildren<MeshFilter>();
+            if (mf == null || mf.sharedMesh == null || !mf.sharedMesh.isReadable) return;
+            var v = mf.sharedMesh.vertices; var c = mf.sharedMesh.colors;
+            var m = transform.worldToLocalMatrix * mf.transform.localToWorldMatrix;
+            for (int i = 0; i < v.Length; i++)
+            {
+                if (c.Length == v.Length && c[i].a > 0.12f) continue;           // leaves and twigs may be passed through
+                var p = m.MultiplyPoint3x4(v[i]);
+                int k = Mathf.FloorToInt(p.y / 0.25f);
+                if (k < 0 || k >= trunkReach.Length) continue;
+                float r = new Vector2(p.x, p.z).magnitude;
+                if (r < TrunkRadius * 3.5f && r > trunkReach[k]) trunkReach[k] = r;
+            }
+        }
+
+        /// <summary>Radius around the axis the camera must stay outside at height y (lower trunk or the model).</summary>
+        public float SolidRadiusAt(float y)
+        {
+            float r = TrunkRadius;
+            int k = Mathf.FloorToInt(y / 0.25f);
+            for (int j = k - 1; j <= k + 1; j++)
+                if (j >= 0 && j < trunkReach.Length) r = Mathf.Max(r, trunkReach[j]);
+            return r;
         }
 
         public static Material CrownMaterial(TreeId id, TreeLook look)
@@ -173,13 +207,16 @@ namespace OneMoreBite.Game
             var n = Resources.Load<Texture2D>("Trees/" + look.Folder + "/crown_normal");
             if (n != null) m.SetTexture("_NormalMap", n);
             m.SetFloat("_Wind", look.Wind);
-            m.SetFloat("_FocusFade", 1f);      // the central tree makes way for the beaver (camera → beaver line)
+            m.SetFloat("_FocusFade", 1f);      // the central tree's leaves make way for the beaver (camera → beaver line)
+            m.SetVector("_BarkDetail", look.BarkDetail);
             crownMats[id] = m;
             return m;
         }
 
         /// <summary>Angular spread of a bite (degrees): about half a metre of trunk surface, never less than 16°.</summary>
-        float SigmaDeg => Mathf.Max(16f, 0.5f / TrunkRadius * Mathf.Rad2Deg);
+        /// <summary>Angular spread of a bite: about 0.28 m of trunk surface either side (local to where the beaver
+        /// chews), at most 16° on thin trunks, at least 10° on the baobab so the beaver still fits in the notch.</summary>
+        float SigmaDeg => Mathf.Clamp(0.28f / TrunkRadius * Mathf.Rad2Deg, 10f, 16f);
 
         /// <summary>Recompute notch depths from the round state and rebuild the two lower meshes.</summary>
         public void UpdateDamage(RoundData d)
@@ -212,9 +249,10 @@ namespace OneMoreBite.Game
 
         void RebuildLower()
         {
-            TrunkMesh.Build(bottomMesh, 0f, NotchY, 0.03f, radiusAtY, segDepth, NotchY, bark, TrunkMesh.Cap.AtTop, 0f, Shape);
+            // the stump reaches 1.2 cm up into the upper part: no hairline crack along the break line while standing
+            TrunkMesh.Build(bottomMesh, 0f, NotchY + 0.012f, 0.015f, radiusAtY, segDepth, NotchY, bark, TrunkMesh.Cap.AtTop, 0f, Shape);
             float top = Look != null && Look.Folder != null ? LowerTop + 0.06f : LowerTop;
-            TrunkMesh.Build(topMesh, NotchY, top, 0.03f, radiusAtY, segDepth, NotchY, bark, TrunkMesh.Cap.AtBottom, NotchY, Shape);
+            TrunkMesh.Build(topMesh, NotchY, top, 0.015f, radiusAtY, segDepth, NotchY, bark, TrunkMesh.Cap.AtBottom, NotchY, Shape);
             if (StumpCollider != null)
             {
                 StumpCollider.sharedMesh = null;       // re-cook with the new notch

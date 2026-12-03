@@ -18,6 +18,7 @@ Shader "OneMoreBite/TreeLit"
         _Wind ("Wind", Range(0,1)) = 0.3
         _FocusFade ("Make way for the beaver", Float) = 0
         _HueShift ("Per-instance colour variation", Range(0,1)) = 0
+        _BarkDetail ("Bark relief (ridges/m, stretch, depth, strength)", Vector) = (6, 4, 0.3, 0)
     }
     SubShader
     {
@@ -29,6 +30,7 @@ Shader "OneMoreBite/TreeLit"
             float4 _BaseMap_ST;
             half4 _BaseColor;
             half _NormalStrength, _Wrap, _Translucency, _Wind, _FocusFade, _HueShift;
+            float4 _BarkDetail;
         CBUFFER_END
         float4 _OMB_Focus, _OMB_Focus2;
 
@@ -52,9 +54,10 @@ Shader "OneMoreBite/TreeLit"
         }
 
         // how much a point should give way: in front of the camera, or on the sight line to the beaver / the bite
-        float FocusFade(float3 posWS)
+        // foliage = wind weight (vertex alpha): the trunk and the thick branches never dissolve
+        float FocusFade(float3 posWS, float foliage)
         {
-            if (_FocusFade < 0.5) return 0;
+            if (_FocusFade < 0.5 || foliage < 0.05) return 0;
             float3 cam = _WorldSpaceCameraPos;
             float near = 1 - saturate((distance(posWS, cam) - 0.8) / 1.2);
             float f = near;
@@ -70,7 +73,7 @@ Shader "OneMoreBite/TreeLit"
                 float inside = (1 - smoothstep(r * 0.7, r, d)) * step(t, 0.97);
                 f = max(f, inside);
             }
-            return f;
+            return f * smoothstep(0.05, 0.25, foliage);
         }
         ENDHLSL
 
@@ -87,6 +90,7 @@ Shader "OneMoreBite/TreeLit"
             #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
             #pragma multi_compile_fog
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "OMB_Bark.hlsl"
 
             TEXTURE2D(_BaseMap);   SAMPLER(sampler_BaseMap);
             TEXTURE2D(_NormalMap); SAMPLER(sampler_NormalMap);
@@ -101,6 +105,7 @@ Shader "OneMoreBite/TreeLit"
             {
                 float4 positionCS : SV_POSITION; float3 positionWS : TEXCOORD0; float3 normalWS : TEXCOORD1;
                 float4 tangentWS : TEXCOORD2; float2 uv : TEXCOORD3; half fog : TEXCOORD4; half3 tint : TEXCOORD5;
+                half foliage : TEXCOORD6; float3 pivotWS : TEXCOORD7;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
@@ -121,13 +126,15 @@ Shader "OneMoreBite/TreeLit"
                 // background trees: each one a slightly different shade (from its position)
                 float h = frac(sin(dot(pivot.xz, float2(12.9898, 78.233))) * 43758.5453);
                 o.tint = lerp(1.0.xxx, lerp(half3(0.86, 0.9, 0.82), half3(1.12, 1.06, 0.95), h), _HueShift);
+                o.foliage = saturate(v.color.a);
+                o.pivotWS = pivot;
                 return o;
             }
 
             half4 frag (Varyings i, bool front : SV_IsFrontFace) : SV_Target
             {
                 UNITY_SETUP_INSTANCE_ID(i);
-                float fade = FocusFade(i.positionWS);
+                float fade = FocusFade(i.positionWS, i.foliage);
                 if (fade > 0.001) clip(Dither(i.positionCS.xy) - fade);
 
                 half3 albedo = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv).rgb * _BaseColor.rgb * i.tint;
@@ -135,6 +142,19 @@ Shader "OneMoreBite/TreeLit"
                 float3 nW = normalize(i.normalWS) * (front ? 1 : -1);
                 float3 bitangent = i.tangentWS.w * cross(nW, i.tangentWS.xyz);
                 half3 n = normalize(TransformTangentToWorld(nTS, half3x3(i.tangentWS.xyz, bitangent, nW)));
+                // crisp bark relief on the trunk and the thick branches (cylindrical around the tree's axis)
+                half bark = _BarkDetail.w * (1 - smoothstep(0.03, 0.2, i.foliage)) * (1 - smoothstep(10.0, 18.0, distance(i.positionWS, _WorldSpaceCameraPos)));
+                if (bark > 0.01)
+                {
+                    float3 p = i.positionWS - i.pivotWS;
+                    float ang = atan2(p.z, p.x), rad = max(length(p.xz), 0.2);
+                    half shade; half3 nDet;
+                    OMB_BarkDetail(float2(ang * rad, p.y), _BarkDetail, shade, nDet);
+                    albedo *= lerp(1.0, shade, bark);
+                    float3 tW = normalize(float3(-sin(ang), 0, cos(ang)));
+                    float3 bW = float3(0, 1, 0);
+                    n = normalize(n + (nDet.x * tW + nDet.y * bW) * bark);
+                }
 
                 Light l = GetMainLight(TransformWorldToShadowCoord(i.positionWS));
                 half atten = l.shadowAttenuation * l.distanceAttenuation;
@@ -196,19 +216,19 @@ Shader "OneMoreBite/TreeLit"
             #pragma fragment frag
             #pragma multi_compile_instancing
             struct Attributes { float4 positionOS : POSITION; half4 color : COLOR; UNITY_VERTEX_INPUT_INSTANCE_ID };
-            struct Varyings { float4 positionCS : SV_POSITION; float3 ws : TEXCOORD0; UNITY_VERTEX_INPUT_INSTANCE_ID };
+            struct Varyings { float4 positionCS : SV_POSITION; float3 ws : TEXCOORD0; half foliage : TEXCOORD1; UNITY_VERTEX_INPUT_INSTANCE_ID };
             Varyings vert (Attributes v)
             {
                 Varyings o; UNITY_SETUP_INSTANCE_ID(v); UNITY_TRANSFER_INSTANCE_ID(v, o);
                 float3 ws = TransformObjectToWorld(v.positionOS.xyz);
                 ws += WindOffset(ws, TransformObjectToWorld(float3(0, 0, 0)), saturate(v.color.a));
-                o.ws = ws; o.positionCS = TransformWorldToHClip(ws);
+                o.ws = ws; o.positionCS = TransformWorldToHClip(ws); o.foliage = saturate(v.color.a);
                 return o;
             }
             half frag (Varyings i) : SV_Target
             {
                 UNITY_SETUP_INSTANCE_ID(i);
-                float fade = FocusFade(i.ws);
+                float fade = FocusFade(i.ws, i.foliage);
                 if (fade > 0.001) clip(Dither(i.positionCS.xy) - fade);
                 return 0;
             }
@@ -224,19 +244,19 @@ Shader "OneMoreBite/TreeLit"
             #pragma fragment frag
             #pragma multi_compile_instancing
             struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; half4 color : COLOR; UNITY_VERTEX_INPUT_INSTANCE_ID };
-            struct Varyings { float4 positionCS : SV_POSITION; float3 normalWS : TEXCOORD0; float3 ws : TEXCOORD1; UNITY_VERTEX_INPUT_INSTANCE_ID };
+            struct Varyings { float4 positionCS : SV_POSITION; float3 normalWS : TEXCOORD0; float3 ws : TEXCOORD1; half foliage : TEXCOORD2; UNITY_VERTEX_INPUT_INSTANCE_ID };
             Varyings vert (Attributes v)
             {
                 Varyings o; UNITY_SETUP_INSTANCE_ID(v); UNITY_TRANSFER_INSTANCE_ID(v, o);
                 float3 ws = TransformObjectToWorld(v.positionOS.xyz);
                 ws += WindOffset(ws, TransformObjectToWorld(float3(0, 0, 0)), saturate(v.color.a));
-                o.ws = ws; o.positionCS = TransformWorldToHClip(ws); o.normalWS = TransformObjectToWorldNormal(v.normalOS);
+                o.ws = ws; o.positionCS = TransformWorldToHClip(ws); o.normalWS = TransformObjectToWorldNormal(v.normalOS); o.foliage = saturate(v.color.a);
                 return o;
             }
             half4 frag (Varyings i) : SV_Target
             {
                 UNITY_SETUP_INSTANCE_ID(i);
-                float fade = FocusFade(i.ws);
+                float fade = FocusFade(i.ws, i.foliage);
                 if (fade > 0.001) clip(Dither(i.positionCS.xy) - fade);
                 return half4(NormalizeNormalPerPixel(i.normalWS), 0);
             }

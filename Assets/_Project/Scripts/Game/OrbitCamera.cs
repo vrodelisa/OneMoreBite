@@ -22,6 +22,9 @@ namespace OneMoreBite.Game
         public float trunkRadius = 0.34f;
         public float notchY = 0.5f;
         public float treeHeight = 10f;
+        /// <summary>Radius around the tree's axis that is solid at a height (lower trunk, the model's trunk and
+        /// thick branches) — the camera stays outside it so the tree never looks hollow. Set by GameManager.</summary>
+        public System.Func<float, float> solidRadius;
 
         [Header("Zoom: 0 = closest, 1 = farthest")]
         public float defaultZoom = 0.55f;
@@ -225,6 +228,8 @@ namespace OneMoreBite.Game
                 {
                     if (beaver == null) return centre;
                     var normal = Vector3.Lerp(new Vector3(0, 0.7f, 0), beaver.position + Vector3.up * 0.5f, 0.4f);
+                    // zoomed out: tilt up a little so the tree's own crown and hanging branches are in the picture
+                    normal += Vector3.up * Mathf.Lerp(0f, Mathf.Clamp(treeHeight * 0.11f, 0.8f, 1.7f), Mathf.InverseLerp(0.3f, 1f, zoom));
                     float t = Mathf.Clamp01(zoom / defaultZoom);
                     if (t >= 1f) return normal;
                     // close-up: between the beaver's face and the bite spot on the trunk
@@ -249,8 +254,9 @@ namespace OneMoreBite.Game
         {
             float a = angle * Mathf.Deg2Rad;
             var dirXZ = new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a));
-            float d = Mathf.Max(distance, trunkRadius + trunkClearance);
             float h = Mathf.Max(height, groundClearance);
+            float solid = solidRadius != null && mode != Mode.Menu ? Mathf.Max(solidRadius(h), solidRadius(h - 0.4f), solidRadius(h + 0.4f)) : trunkRadius;
+            float d = Mathf.Max(distance, Mathf.Max(trunkRadius, solid) + trunkClearance);
             var pos = dirXZ * d + Vector3.up * h;
 
             // never inside the beaver: push the camera outward along its circle until clear

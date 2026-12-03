@@ -36,7 +36,7 @@ namespace OneMoreBite.EditorTools
                 tr.importAnimation = false;
                 tr.meshCompression = ModelImporterMeshCompression.Off;
                 tr.indexFormat = ModelImporterIndexFormat.Auto;
-                tr.isReadable = false;
+                tr.isReadable = assetPath.EndsWith("/crown.fbx");      // the game measures the model's trunk (camera clearance)
                 return;
             }
             if (assetPath.StartsWith("Assets/_Project/Resources/Glade/") && assetPath.EndsWith(".fbx"))

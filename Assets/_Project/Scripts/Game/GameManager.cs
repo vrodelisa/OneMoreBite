@@ -185,6 +185,7 @@ namespace OneMoreBite.Game
             Cam.fallDistance = Tree.Look.FallDistance;
             Cam.fallHeight = Tree.Look.FallHeight;
             Cam.treeHeight = Tree.Height;
+            Cam.solidRadius = Tree.SolidRadiusAt;
         }
 
         void EnterPlaying(bool snapCamera)
@@ -543,7 +544,8 @@ namespace OneMoreBite.Game
             var tmp = GameObject.CreatePrimitive(PrimitiveType.Cube);
             r.mesh = tmp.GetComponent<MeshFilter>().sharedMesh;
             Destroy(tmp);
-            r.sharedMaterial = ProtoMaterials.VertexColored;
+            // light fresh wood (per-particle colours do not reach this material on mesh particles)
+            r.sharedMaterial = ProtoMaterials.Solid(Color.Lerp(TrunkMesh.WoodLight, TrunkMesh.WoodDeep, 0.35f));
             return ps;
         }
 

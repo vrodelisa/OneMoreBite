@@ -132,7 +132,9 @@ namespace OneMoreBite.Game
         /// A = how much bark is left (1 = intact bark, drawn crisply per pixel by OMB_Trunk; 0 = bare wood).</summary>
         static Color SurfaceColor(Color bark, float cut, float y)
         {
-            float wood = Mathf.Clamp01((cut - 0.001f) / 0.004f);
+            // a soft ramp over ~2 cm of depth: the shader cuts it sharp per pixel at 0.5, so the edge of the
+            // notch is a clean line instead of following the mesh's vertices (no saw-teeth)
+            float wood = Mathf.Clamp01((cut - 0.002f) / 0.02f);
             if (wood <= 0f) { bark.a = 1f; return bark; }
             // fibres: subtle vertical streaks of slightly darker cream
             float fibre = 0.5f + 0.5f * Mathf.Sin(y * 90f);

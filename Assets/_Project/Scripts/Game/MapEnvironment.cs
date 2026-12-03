@@ -34,8 +34,16 @@ namespace OneMoreBite.Game
         System.Random rnd;
         float R() => (float)rnd.NextDouble();
         Func<float, float, float> heightFn = (x, z) => 0f;
+        Func<float, float, float> islandEdge = (x, z) => 0f, shoreEdge = (x, z) => 0f;
+        /// <summary>Ground cover placement filter (willow: only on the island / beyond the lake).</summary>
+        Func<float, float, bool> allow;
+        Func<float, float, float, float> sandMask;
+
+        static float Wave(float a, float b, Vector4 amp, Vector4 ph) =>
+            b + amp.x * Mathf.Sin(a + ph.x) + amp.y * Mathf.Sin(2f * a + ph.y) + amp.z * Mathf.Sin(3f * a + ph.z) + amp.w * Mathf.Sin(5f * a + ph.w);
         TreeView tree;
-        ParticleSystem crownFall;       // leaves / petals falling from the central tree
+        GameObject crownFall;           // leaves / petals falling from the central tree (one system per colour)
+        readonly List<ParticleSystem> crownFallSystems = new List<ParticleSystem>();
         Material water;
         readonly Vector4[] rings = new Vector4[4];
         readonly float[] ringAge = { -1, -1, -1, -1 };
@@ -265,7 +273,20 @@ namespace OneMoreBite.Game
             Forest(new[] { (leafy, 1f, 0.85f, 1.25f) }, 50, null);
             BushRing(blossomA, blossomB, 30);
             Grass(9000, 0.9f, Tint("tender_grass", new Color(1.12f, 1.18f, 0.9f)), 34f);
-            Scatter(new[] { Kit("Nature/petals_a", foliage, false) }, 3800, TreeLook.Get(TreeId.Sakura).TrunkRadius + 0.05f, 30f, 0.8f, 1.6f, sqrtSpread: false, squared: true);
+            // fallen petals, pink and white: a thick carpet at the foot of the sakura, drifts across the glade
+            // (patchy, from a noise), thinning towards the forest
+            var petalSet = Kit("Nature/petals_a", foliage, false);
+            float tr = TreeLook.Get(TreeId.Sakura).TrunkRadius;
+            for (int i = 0, placed = 0; i < 40000 && placed < 6500; i++)
+            {
+                float a = R() * Mathf.PI * 2f, d = Mathf.Lerp(tr + 0.05f, 30f, R() * R());
+                float x = Mathf.Cos(a) * d, z = Mathf.Sin(a) * d;
+                float near = Mathf.Clamp01(1f - (d - tr) / 3.2f);
+                float drift = Mathf.SmoothStep(0.35f, 0.75f, Mathf.PerlinNoise(x * 0.18f + 3.3f, z * 0.18f + 8.1f));
+                if (R() > Mathf.Max(near, drift * 0.85f) + 0.06f) continue;
+                Add(petalSet, Matrix4x4.TRS(OnGround(a, d, 0.0f), Quaternion.Euler(0, R() * 360f, 0), Vector3.one * (0.8f + R() * 0.9f)));
+                placed++;
+            }
             Scatter(new[] { Kit("Nature/tulip_pink", foliage, false), Kit("Nature/tulip_white", foliage, false), Kit("Glade/flower_daisy", foliage, false) }, 700, 1.6f, 26f, 0.9f, 1.5f, sqrtSpread: true);
         }
 
@@ -311,32 +332,45 @@ namespace OneMoreBite.Game
                 new Color(0.66f, 0.78f, 0.92f), new Color(0.62f, 0.70f, 0.64f), new Color(0.28f, 0.34f, 0.26f),
                 new Color(0.76f, 0.86f, 0.92f), 30f, 110f,
                 new Color(0.30f, 0.56f, 0.90f), new Color(0.80f, 0.89f, 0.96f), new Color(0.50f, 0.62f, 0.60f), 0.4f);
-            IslandRadius = arenaRadius + 1.3f;
-            float island = IslandRadius, shore = 24f, hs = shore + 4f;
+            // the island's edge and the far bank wander: the water comes close to the willow on one side
+            // (never closer than the beaver's walk round the trunk) and leaves a wide meadow on another
+            float minIsland = arenaRadius + 0.45f;
+            var isl = new Vector4(1.25f, 0.55f, 0.35f, 0.2f); var islP = new Vector4(0.6f, 2.2f, 4.1f, 1.3f);
+            var sho = new Vector4(3.4f, 1.8f, 1.0f, 0.5f); var shoP = new Vector4(2.9f, 0.4f, 5.2f, 3.3f);
+            float islandBase = minIsland + 1.35f + 0.25f, shoreBase = 24f;
+            islandEdge = (x, z) => Mathf.Max(minIsland, Wave(Mathf.Atan2(z, x), islandBase, isl, islP));
+            shoreEdge = (x, z) => Wave(Mathf.Atan2(z, x), shoreBase, sho, shoP);
+            IslandRadius = minIsland;
+            float hs = shoreBase + 6f;
             WaterLevel = -0.14f;
             // island flat in the middle, a sandy bank into the lake, lake bottom, far banks rising into hills
             heightFn = (x, z) =>
             {
                 float d = Mathf.Sqrt(x * x + z * z);
-                if (d < island) return 0f;
-                if (d < island + 1.6f) return Mathf.Lerp(0f, -0.9f, Mathf.SmoothStep(0f, 1f, (d - island) / 1.6f));
-                if (d < shore - 1.5f) return -0.9f;
-                if (d < shore + 1.5f) return Mathf.Lerp(-0.9f, 0.15f, Mathf.SmoothStep(0f, 1f, (d - shore + 1.5f) / 3f));
+                float ie = islandEdge(x, z), se = shoreEdge(x, z);
+                if (d < ie) return 0.03f * Mathf.PerlinNoise(x * 0.4f, z * 0.4f);
+                if (d < ie + 1.6f) return Mathf.Lerp(0f, -0.9f, Mathf.SmoothStep(0f, 1f, (d - ie) / 1.6f));
+                if (d < se - 1.5f) return -0.9f;
+                if (d < se + 1.5f) return Mathf.Lerp(-0.9f, 0.15f, Mathf.SmoothStep(0f, 1f, (d - se + 1.5f) / 3f));
                 float k = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(hs, hs + 18f, d));
                 float hills = (Mathf.PerlinNoise(x * 0.045f + 11f, z * 0.045f + 7f) - 0.35f) * 3.0f + (Mathf.PerlinNoise(x * 0.12f + 3f, z * 0.12f + 5f) - 0.5f) * 0.6f;
                 return 0.15f + Mathf.Max(0f, hills) * k;
             };
-            BuildGround(earthR: 1.6f, sandFrom: island - 0.6f, sandTo: island + 1.2f, sandFrom2: shore - 2f, sandTo2: shore + 0.8f);
-            BuildWater(island, shore);
+            // sand where the ground meets the water
+            sandMask = (x, z, h) => Mathf.Clamp01(1f - Mathf.Abs(h - WaterLevel - 0.02f) / 0.2f) * (Mathf.Sqrt(x * x + z * z) > minIsland - 0.3f ? 1f : 0f);
+            BuildGround(earthR: 1.6f);
+            sandMask = null;
+            BuildWater(isl, islP, islandBase, minIsland, sho, shoP, shoreBase);
+            float island = islandBase, shore = shoreBase;
             // trees across the lake: willows, birches, broad-leaved trees, a few oaks
             var willow = Far("Willow", 1f, Color.white);
             var oak = Far("Oak", 0.8f, Color.white);
             var birch = Kit("Glade/birch_bg_a", foliage, true);
             var leafy = Kit("Glade/leafy_bg_a", foliage, true);
-            float fs = shore + 4f;
             for (int i = 0; i < 230; i++)
             {
-                float a = (i + R() * 0.8f) / 230f * Mathf.PI * 2f, d = Mathf.Lerp(fs, fs + 40f, Mathf.Pow(R(), 1.3f));
+                float a = (i + R() * 0.8f) / 230f * Mathf.PI * 2f;
+                float fs = shoreEdge(Mathf.Cos(a), Mathf.Sin(a)) + 4f, d = Mathf.Lerp(fs, fs + 40f, Mathf.Pow(R(), 1.3f));
                 var p = OnGround(a, d);
                 float pick = R();
                 var m = Matrix4x4.TRS(p, Quaternion.Euler(0, R() * 360f, 0), Vector3.one * Mathf.Lerp(0.5f, 0.85f, R()));
@@ -349,24 +383,36 @@ namespace OneMoreBite.Game
             var cat = Model("Nature/cattails", CattailMaterial(), true);
             for (int i = 0; i < 260; i++)
             {
-                float a = R() * Mathf.PI * 2f, d = shore - 2.4f + R() * 2.6f;
+                float a = R() * Mathf.PI * 2f, d = shoreEdge(Mathf.Cos(a), Mathf.Sin(a)) - 2.4f + R() * 2.6f;
                 Add(cat, Matrix4x4.TRS(OnGround(a, d, 0.02f), Quaternion.Euler(0, R() * 360f, 0), Vector3.one * (0.8f + R() * 0.55f)));
             }
             for (int i = 0; i < 26; i++)
             {
-                float a = (i + R() * 0.6f) / 26f * Mathf.PI * 2f, d = island + 0.4f + R() * 0.8f;
+                float a = (i + R() * 0.6f) / 26f * Mathf.PI * 2f, d = islandEdge(Mathf.Cos(a), Mathf.Sin(a)) + 0.4f + R() * 0.8f;
                 Add(cat, Matrix4x4.TRS(OnGround(a, d, 0.02f), Quaternion.Euler(0, R() * 360f, 0), Vector3.one * (0.55f + R() * 0.3f)));
             }
-            var pads = Kit("Nature/lily_pads", foliage, false);
-            for (int i = 0; i < 70; i++)
+            // water lilies: loose clusters of different kinds and sizes, some lone pads, nothing in rows
+            var padKinds = new[] { Kit("Nature/lily_pads", foliage, false), Kit("Nature/lily_pads_b", foliage, false), Kit("Nature/lily_pads_c", foliage, false),
+                                   Kit("Nature/lily_pads", Tint("pads_yellow", new Color(1.15f, 1.1f, 0.8f)), false) };
+            for (int c = 0; c < 26; c++)
             {
-                float a = R() * Mathf.PI * 2f, d = Mathf.Lerp(island + 2.5f, shore - 3f, R());
-                Add(pads, Matrix4x4.TRS(new Vector3(Mathf.Cos(a) * d, WaterLevel + 0.01f, Mathf.Sin(a) * d), Quaternion.Euler(0, R() * 360f, 0), Vector3.one * (0.8f + R() * 0.8f)));
+                float a = R() * Mathf.PI * 2f, ca = Mathf.Cos(a), sa = Mathf.Sin(a);
+                float d = Mathf.Lerp(islandEdge(ca, sa) + 2.2f, shoreEdge(ca, sa) - 2.6f, Mathf.Pow(R(), 0.8f));
+                var centre = new Vector3(ca * d, WaterLevel + 0.01f, sa * d);
+                int n = 1 + (int)(R() * R() * 9f);
+                for (int k = 0; k < n; k++)
+                {
+                    var off = new Vector3((R() - 0.5f), 0, (R() - 0.5f)) * (0.6f + n * 0.35f);
+                    Add(padKinds[rnd.Next(padKinds.Length)], Matrix4x4.TRS(centre + off, Quaternion.Euler(0, R() * 360f, 0), Vector3.one * (0.55f + R() * 1.25f)));
+                }
             }
             // the island itself: soft grass, a few flowers, bushes only at its far edge
-            Grass(3200, 0.95f, foliage, island - 0.2f);
-            Scatter(new[] { Kit("Glade/flower_daisy", foliage, false), Kit("Glade/flower_yellow", foliage, false) }, 120, 1.4f, island - 0.5f, 0.9f, 1.4f, sqrtSpread: true);
-            Grass(5000, 1.2f, foliage, 60f, minR: shore + 0.5f);
+            allow = (x, z) => Mathf.Sqrt(x * x + z * z) < islandEdge(x, z) - 0.25f;
+            Grass(4200, 0.95f, foliage, island + 3.4f);
+            Scatter(new[] { Kit("Glade/flower_daisy", foliage, false), Kit("Glade/flower_yellow", foliage, false) }, 160, 1.4f, island + 3f, 0.9f, 1.4f, sqrtSpread: true);
+            allow = (x, z) => Mathf.Sqrt(x * x + z * z) > shoreEdge(x, z) + 0.5f;
+            Grass(5000, 1.2f, foliage, 60f, minR: shore - 3f);
+            allow = null;
         }
 
         // ───────────────────────── 7. savanna baobab ─────────────────────────
@@ -492,6 +538,7 @@ namespace OneMoreBite.Game
             {
                 float a = R() * Mathf.PI * 2f, d = Mathf.Lerp(tr, maxR, R() * R());
                 float s = Mathf.Lerp(0.42f, 1.25f, Mathf.InverseLerp(arenaRadius - 0.5f, arenaRadius + 4f, d)) * (0.8f + R() * 0.45f) * scale;
+                if (allow != null && !allow(Mathf.Cos(a) * d, Mathf.Sin(a) * d)) continue;
                 Add(R() < 0.6f ? ga : gb, Matrix4x4.TRS(OnGround(a, d, 0.01f), Quaternion.Euler(0, R() * 360f, 0), Vector3.one * s));
             }
         }
@@ -503,6 +550,7 @@ namespace OneMoreBite.Game
                 float u = R();
                 float t = squared ? u * u : sqrtSpread ? Mathf.Sqrt(u) : u;
                 float a = R() * Mathf.PI * 2f, d = Mathf.Lerp(minR, maxR, t);
+                if (allow != null && !allow(Mathf.Cos(a) * d, Mathf.Sin(a) * d)) continue;
                 Add(sets[rnd.Next(sets.Length)], Matrix4x4.TRS(OnGround(a, d, 0.01f), Quaternion.Euler(0, R() * 360f, 0), Vector3.one * Mathf.Lerp(sMin, sMax, R())));
             }
         }
@@ -591,10 +639,12 @@ namespace OneMoreBite.Game
                 {
                     float a = s / (float)segs * Mathf.PI * 2f;
                     float x = Mathf.Cos(a) * rad, z = Mathf.Sin(a) * rad;
-                    verts.Add(new Vector3(x, GroundHeight(x, z), z));
+                    float gh = GroundHeight(x, z);
+                    verts.Add(new Vector3(x, gh, z));
                     // trodden earth right around the trunk where the beaver walks; sandy banks at the water
                     float earth = Mathf.InverseLerp(tr + earthR, tr + 0.3f, rad);
                     if (sandFrom >= 0f) earth = Mathf.Max(earth, Mathf.InverseLerp(sandFrom, sandFrom + 0.8f, rad) * Mathf.InverseLerp(sandTo + 0.6f, sandTo, rad));
+                    if (sandMask != null) earth = Mathf.Max(earth, sandMask(x, z, gh));
                     if (sandFrom2 >= 0f) earth = Mathf.Max(earth, Mathf.InverseLerp(sandFrom2, sandFrom2 + 1f, rad) * Mathf.InverseLerp(sandTo2 + 1f, sandTo2, rad));
                     cols.Add(new Color(1, 1, 1, 1f - 0.6f * earth));
                 }
@@ -617,14 +667,17 @@ namespace OneMoreBite.Game
             mr.shadowCastingMode = ShadowCastingMode.Off; mr.receiveShadows = true;
         }
 
-        void BuildWater(float island, float shore)
+        void BuildWater(Vector4 isl, Vector4 islP, float islandBase, float islandMin, Vector4 sho, Vector4 shoP, float shoreBase)
         {
             water = new Material(Shader.Find("OneMoreBite/Water")) { name = "Env_Water" };
-            water.SetFloat("_IslandR", island);
-            water.SetFloat("_ShoreR", shore);
+            water.SetFloat("_IslandR", islandBase); water.SetFloat("_IslandMin", islandMin);
+            water.SetVector("_IslandA", isl); water.SetVector("_IslandP", islP);
+            water.SetFloat("_ShoreR", shoreBase);
+            water.SetVector("_ShoreA", sho); water.SetVector("_ShoreP", shoP);
+            float island = islandMin, shore = shoreBase + 7.5f;   // the shore wanders up to ±7 m
             const int segs = 160, rings = 24;
             var verts = new List<Vector3>(); var tris = new List<int>();
-            float r0 = island - 0.5f, r1 = shore + 1.2f;
+            float r0 = island - 0.5f, r1 = shore + 1.2f;   // the ground hides the water outside the lake
             for (int r = 0; r <= rings; r++)
                 for (int s = 0; s < segs; s++)
                 {
@@ -656,9 +709,13 @@ namespace OneMoreBite.Game
             var m = new Mesh { name = petal ? "Petal" : "Leaf" };
             // a cupped leaf / petal, 1 unit long, centred
             float w = petal ? 0.6f : 0.75f;
-            m.SetVertices(new List<Vector3> { new Vector3(0, 0, -0.5f), new Vector3(-w * 0.5f, 0.08f, 0), new Vector3(0, 0, 0.5f), new Vector3(w * 0.5f, 0.08f, 0), new Vector3(0, 0.04f, 0) });
-            m.SetTriangles(new[] { 0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4 }, 0);
-            m.SetColors(new List<Color> { Color.white, Color.white, Color.white, Color.white, Color.white });
+            // both sides as real triangles (the particle material culls back faces)
+            var top = new List<Vector3> { new Vector3(0, 0, -0.5f), new Vector3(-w * 0.5f, 0.08f, 0), new Vector3(0, 0, 0.5f), new Vector3(w * 0.5f, 0.08f, 0), new Vector3(0, 0.04f, 0) };
+            var verts = new List<Vector3>(top); verts.AddRange(top);
+            m.SetVertices(verts);
+            m.SetTriangles(new[] { 0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4, 5, 9, 6, 6, 9, 7, 7, 9, 8, 8, 9, 5 }, 0);
+            var white = new List<Color>(); for (int k = 0; k < 10; k++) white.Add(Color.white);
+            m.SetColors(white);
             m.RecalculateNormals();
             if (petal) petalMesh = m; else leafMesh = m;
             return m;
@@ -667,13 +724,25 @@ namespace OneMoreBite.Game
         /// <summary>Leaves (maple) or petals (sakura) drifting down from the central crown during the round.</summary>
         void AttachCrownFall()
         {
-            if (crownFall != null) Destroy(crownFall.gameObject);
-            crownFall = null;
+            if (crownFall != null) Destroy(crownFall);
+            crownFall = null; crownFallSystems.Clear();
             if (tree == null || (Map != TreeId.Maple && Map != TreeId.Sakura)) return;
             bool petals = Map == TreeId.Sakura;
+            crownFall = new GameObject(petals ? "FallingPetals" : "FallingLeaves");
+            crownFall.transform.SetParent(transform, false);
+            // per-particle colours do not reach the lit material on mesh particles (they came out black), so each
+            // colour is its own small system with a plain coloured material
+            var colours = petals
+                ? new[] { new Color(0.96f, 0.50f, 0.66f), new Color(1f, 0.72f, 0.82f), new Color(1f, 0.93f, 0.95f) }
+                : new[] { new Color(0.84f, 0.26f, 0.10f), new Color(0.95f, 0.52f, 0.12f), new Color(0.98f, 0.74f, 0.20f), new Color(0.70f, 0.20f, 0.10f) };
+            foreach (var colour in colours) crownFallSystems.Add(FallSystem(petals, colour, 1f / colours.Length));
+        }
+
+        ParticleSystem FallSystem(bool petals, Color colour, float share)
+        {
             var look = TreeLook.Get(Map);
-            var go = new GameObject(petals ? "FallingPetals" : "FallingLeaves");
-            go.transform.SetParent(transform, false);
+            var go = new GameObject("Fall");
+            go.transform.SetParent(crownFall.transform, false);
             go.transform.position = new Vector3(0, look.Height * 0.62f, 0);
             var ps = go.AddComponent<ParticleSystem>();
             ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
@@ -682,17 +751,15 @@ namespace OneMoreBite.Game
             main.duration = 10f;
             main.startLifetime = new ParticleSystem.MinMaxCurve(petals ? 10f : 9f, petals ? 16f : 14f);
             main.startSpeed = new ParticleSystem.MinMaxCurve(0.05f, 0.3f);
-            main.startSize = petals ? new ParticleSystem.MinMaxCurve(0.035f, 0.055f) : new ParticleSystem.MinMaxCurve(0.08f, 0.14f);
+            main.startSize = petals ? new ParticleSystem.MinMaxCurve(0.045f, 0.075f) : new ParticleSystem.MinMaxCurve(0.09f, 0.15f);
             main.startRotation3D = true;
             main.startRotationX = new ParticleSystem.MinMaxCurve(0, Mathf.PI * 2); main.startRotationY = new ParticleSystem.MinMaxCurve(0, Mathf.PI * 2);
             main.startRotationZ = new ParticleSystem.MinMaxCurve(0, Mathf.PI * 2);
             main.gravityModifier = petals ? 0.012f : 0.03f;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
             main.maxParticles = 900;
-            main.startColor = petals
-                ? new ParticleSystem.MinMaxGradient(new Color(1f, 0.74f, 0.83f), new Color(1f, 0.95f, 0.97f))
-                : new ParticleSystem.MinMaxGradient(new Color(0.86f, 0.30f, 0.10f), new Color(0.97f, 0.70f, 0.18f));
-            var em = ps.emission; em.rateOverTime = petals ? 14f : 6f;
+            main.startColor = Color.white;
+            var em = ps.emission; em.rateOverTime = (petals ? 22f : 9f) * share;
             var sh = ps.shape; sh.shapeType = ParticleSystemShapeType.Sphere;
             sh.radius = look.Height * 0.28f; sh.scale = new Vector3(1f, 0.5f, 1f);
             var rot = ps.rotationOverLifetime; rot.enabled = true; rot.separateAxes = true;
@@ -708,10 +775,10 @@ namespace OneMoreBite.Game
             var r = go.GetComponent<ParticleSystemRenderer>();
             r.renderMode = ParticleSystemRenderMode.Mesh;
             r.mesh = LeafMesh(petals);
-            r.sharedMaterial = particleLeaf;
+            r.sharedMaterial = ProtoMaterials.Solid(colour);
             r.shadowCastingMode = ShadowCastingMode.Off;
             ps.Play();
-            crownFall = ps;
+            return ps;
         }
 
         void Snowfall()
@@ -816,11 +883,13 @@ namespace OneMoreBite.Game
                 water.SetVector("_Ring2", rings[2]); water.SetVector("_Ring3", rings[3]);
             }
             // the crown only sheds while the tree stands
-            if (crownFall != null && tree != null)
-            {
-                var em = crownFall.emission;
-                em.enabled = !tree.IsFalling && tree.Upper != null && tree.Upper.parent == tree.transform;
-            }
+            if (tree != null)
+                foreach (var ps in crownFallSystems)
+                {
+                    if (ps == null) continue;
+                    var em = ps.emission;
+                    em.enabled = !tree.IsFalling && tree.Upper != null && tree.Upper.parent == tree.transform;
+                }
         }
 
         // ───────────────────────── instanced drawing ─────────────────────────

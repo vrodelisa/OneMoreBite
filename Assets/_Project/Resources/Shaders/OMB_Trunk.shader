@@ -18,6 +18,7 @@ Shader "OneMoreBite/Trunk"
         _BarkTop ("Strip bottom height (top of the lower trunk)", Float) = 1.4
         _BarkBand ("Strip height", Float) = 1.4
         _BarkFlipU ("Flip around", Float) = 0
+        _BarkDetail ("Bark relief (ridges/m, stretch, depth, strength)", Vector) = (6, 4, 0.3, 1)
     }
     SubShader
     {
@@ -29,6 +30,7 @@ Shader "OneMoreBite/Trunk"
             float _YOffset;
             half _Wrap;
             float _BarkTop, _BarkBand, _BarkFlipU;
+            float4 _BarkDetail;
         CBUFFER_END
         ENDHLSL
 
@@ -45,6 +47,7 @@ Shader "OneMoreBite/Trunk"
             #pragma multi_compile_fog
             #pragma multi_compile_local _ _BARK_TEXTURE
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "OMB_Bark.hlsl"
             TEXTURE2D(_BarkMap); SAMPLER(sampler_BarkMap);
             TEXTURE2D(_BarkNormal); SAMPLER(sampler_BarkNormal);
 
@@ -56,6 +59,13 @@ Shader "OneMoreBite/Trunk"
             {
                 float2 i = floor(p), f = frac(p); f = f * f * (3 - 2 * f);
                 return lerp(lerp(hash(i), hash(i + float2(1, 0)), f.x), lerp(hash(i + float2(0, 1)), hash(i + 1), f.x), f.y);
+            }
+
+            // the edge between bark and chewed wood, sharp and antialiased per pixel
+            half BarkLeft(half a)
+            {
+                half fw = fwidth(a) * 0.75 + 1e-4;
+                return smoothstep(0.5 - fw, 0.5 + fw, a);
             }
 
             Varyings vert (Attributes v)
@@ -108,28 +118,34 @@ Shader "OneMoreBite/Trunk"
                 float u2 = frac(u + 0.5);                                    // continuous across the atan2 seam
                 float2 du = float2(ddx(u), ddy(u)), du2 = float2(ddx(u2), ddy(u2));
                 if (dot(du2, du2) < dot(du, du)) du = du2;
-                float tb = max(0.0, (_BarkTop - y) / _BarkBand);
-                float ph = fmod(tb, 2.0);
-                float v = ph < 1.0 ? ph : 2.0 - ph;
-                float vs = ph < 1.0 ? -1.0 : 1.0;                            // +v of the strip points down or up
+                // Lisa's bark strip stretched once over the whole straight trunk: v = 0 at the model's lowest ring
+                // (seamless join), 1 at the ground — no repeats, no mirror lines, no colour steps
+                float v = saturate((_BarkTop - y) / max(_BarkTop, 0.1));
                 float2 dv = float2(ddx(v), ddy(v));
-                if (abs(dv.x) + abs(dv.y) > 0.5) dv = 0;
                 float2 uv = float2(u, v);
                 half3 barkTex = SAMPLE_TEXTURE2D_GRAD(_BarkMap, sampler_BarkMap, uv, float2(du.x, dv.x), float2(du.y, dv.y)).rgb;
                 half3 nTS = UnpackNormal(SAMPLE_TEXTURE2D_GRAD(_BarkNormal, sampler_BarkNormal, uv, float2(du.x, dv.x), float2(du.y, dv.y)));
-                // tangent frame of the cylinder: T = around (+u), B = along +v of the strip
+                half keepStrip = 0;
+                // crisp relief of this species' bark
+                float radius = length(i.posOS.xz);
+                half shade; half3 nDet;
+                OMB_BarkDetail(float2(ang * radius, y), _BarkDetail, shade, nDet);
+                barkTex *= lerp(1.0, shade, _BarkDetail.w * lerp(1.0, 0.6, keepStrip));
+                nTS = normalize(half3(nTS.x + nDet.x * _BarkDetail.w, nTS.y - nDet.y * _BarkDetail.w, nTS.z));   // detail +y is up, the frame's +y down
+                // tangent frame of the cylinder: T = around (+u), B = up (the strip's +v points down)
                 float3 tOS = float3(-sin(ang), 0, cos(ang)) * (_BarkFlipU > 0.5 ? -1.0 : 1.0);
                 float3 tWS = normalize(TransformObjectToWorldDir(tOS));
-                float3 bWS = normalize(TransformObjectToWorldDir(float3(0, vs, 0)));
+                float3 bWS = normalize(TransformObjectToWorldDir(float3(0, -1, 0)));
                 half3 nBark = normalize(nTS.x * tWS + nTS.y * bWS + nTS.z * n);
-                half barkLeft = saturate(i.color.a);
+                half barkLeft = BarkLeft(i.color.a);
                 half3 albedo = lerp(i.color.rgb, barkTex, barkLeft);
                 n = normalize(lerp(n, nBark, barkLeft));
             #else
                 half3 bark = Bark(i.posOS, bump);
-                half3 albedo = lerp(i.color.rgb, bark, saturate(i.color.a));
+                half barkLeftB = BarkLeft(i.color.a);
+                half3 albedo = lerp(i.color.rgb, bark, barkLeftB);
                 // tiny carved feel: darken grooves slightly with the bump value
-                albedo *= 1 - 0.18 * bump * i.color.a;
+                albedo *= 1 - 0.18 * bump * barkLeftB;
             #endif
                 Light l = GetMainLight(TransformWorldToShadowCoord(i.positionWS));
                 half3 viewDir = normalize(GetWorldSpaceViewDir(i.positionWS));
